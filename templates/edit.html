@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>編輯模式 - PDF做筆記</title> 
+    <link rel="icon" href="/static/logo.ico" type="image/x-icon"/>
+    <link rel="stylesheet" href="/static/vendor/pdfjs/pdf_viewer.min.css">
+    <link href="/static/vendor/bootstrap/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="/static/vendor/bootstrap-icons/font/bootstrap-icons.css">
+    <link rel="stylesheet" href="/static/css/edit.css"> 
+    <link href="/static/vendor/google-fonts/fonts.css" rel="stylesheet"></head>
+
+<body class="mode-text-select">
+    <div id="hoverPreview">
+        <div class="preview-text" id="previewText"></div>
+        <img id="previewImg" src="" style="display:none;">
+    </div>
+
+    <div class="container-fluid p-0">
+        <div class="row g-0 h-100">
+            <div class="col-md-3 col-lg-2 sidebar">
+                <div class="sidebar-header d-flex align-items-center justify-content-center py-3 border-bottom">
+                    <a class="navbar-brand d-flex align-items-center gap-2 text-decoration-none" href="/">
+                        <h5 class="m-0 fw-bold text-dark"><img src="/static/logo.png" alt="logo" style="height: 40px;">PDF做筆記</h5>
+                    </a>
+                </div>
+
+                <div class="sidebar-content d-flex flex-column p-3">          
+                    <div class="sidebar-panel mb-4">
+                        <div class="d-grid gap-2">
+                            <button class="btn btn-dark btn-sm fw-bold shadow-sm" disabled title="功能移植中">
+                                <i class="bi bi-plus-square me-2"></i>插入空白頁
+                            </button>
+                            <button class="btn btn-outline-danger btn-sm fw-bold shadow-sm" disabled title="功能移植中">
+                                <i class="bi bi-trash3 me-2"></i>刪除此頁
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="sidebar-panel d-flex flex-column h-100">
+                        <form onsubmit="event.preventDefault(); analyzeStructure(this);">
+                            <button type="submit" class="btn btn-success btn-sm w-100 fw-bold mb-3 shadow-sm">書籤製作</button>
+                        </form>
+                        
+                        <div class="list-group list-group-flush border rounded overflow-auto shadow-sm" id="resultList" style="flex:1; min-height: 200px;">
+                            <div class="p-4 text-center text-muted small bg-light">未製作書籤</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-md-9 col-lg-10 main-wrapper">
+                <div class="toolbar-top d-flex align-items-center justify-content-between px-3 py-2">
+                    <div class="d-flex align-items-center gap-3">
+                        <div class="d-flex align-items-center">
+                            <i class="bi bi-file-text me-2 text-primary fs-5"></i>
+                            <span id="fileNameDisplay" class="fw-bold text-dark text-truncate small" style="max-width:200px;">載入中...</span>
+                        </div>
+                        <div class="vr mx-1"></div>
+                        <div class="toolbar-group bg-white rounded border px-2 d-flex align-items-center">
+                            <button class="btn btn-sm btn-link text-secondary" onclick="adjustZoom(-0.1)"><i class="bi bi-zoom-out"></i></button>
+                            <span id="zoomLevel" class="small fw-bold text-muted mx-1" style="min-width:40px; text-align:center;">100%</span>
+                            <button class="btn btn-sm btn-link text-secondary" onclick="adjustZoom(0.1)"><i class="bi bi-zoom-in"></i></button>
+                            <div class="vr mx-2"></div>
+                            <button class="btn btn-sm btn-link text-secondary" onclick="fitToWidth()" title="符合寬度"><i class="bi bi-arrows-fullscreen"></i></button>
+                        </div>
+                    </div>
+
+                    <div class="position-absolute start-50 translate-middle-x d-flex align-items-center bg-light rounded px-2 py-1 border page-control-group" style="z-index: 10;">
+                        <button class="btn btn-sm btn-link text-dark p-0 me-2" onclick="changePage(-1)"><i class="bi bi-chevron-left"></i></button>
+                        <span id="pageInfo" class="text-dark small mx-2 fw-bold" style="min-width: 60px; text-align: center;">0 / 0</span>
+                        <button class="btn btn-sm btn-link text-dark p-0 ms-2 me-3" onclick="changePage(1)"><i class="bi bi-chevron-right"></i></button>
+                        
+                        <div class="input-group input-group-sm" style="width: 100px;">
+                            <input type="number" id="jumpPage" class="form-control text-center" min="1" placeholder="#">
+                            <button class="btn btn-outline-dark" onclick="jumpToPage()">Go</button>
+                        </div>
+                    </div>
+
+                    <div class="d-flex gap-2">
+                        <button class="btn btn-outline-success btn-sm px-3 fw-bold" onclick="save(this)">儲存</button>
+                        <button class="btn btn-primary btn-sm px-3 fw-bold" onclick="download(this)">下載</button>
+                    </div>
+                </div>
+
+                <div id="wrap">
+                    <div id="pageStack" class="page-stack">
+                        <canvas id="pdfCanvas" class="pdf-render-canvas"></canvas>
+                        <div id="textLayer" class="textLayer"></div>
+                        <canvas id="c"></canvas>
+                    </div>
+                </div>
+
+                <div class="toolbar-bottom d-flex align-items-center justify-content-center gap-3">
+                    <div class="d-flex align-items-center gap-2">
+                        <select id="fontFamily" class="form-select form-select-sm shadow-sm" style="width: 140px;" onchange="updateStyle('font')">
+                            <option value="'Times New Roman', serif" selected>Times New Roman</option>
+                            <option value="'Microsoft JhengHei', 'Noto Sans TC', sans-serif">微軟正黑體</option>
+                            <option value="'PMingLiU', 'Noto Serif TC', serif">新細明體</option>
+                            <option value="'DFKai-SB', 'BiauKai', 'Noto Serif TC', serif">標楷體</option>
+                            <option value="Arial, sans-serif">Arial</option>
+                            <option value="'Noto Sans TC', sans-serif">思源黑體</option>
+                        </select>
+                        <div class="d-flex align-items-center gap-2">                         
+                            <input type="number" id="mainSize" value="16" class="form-control form-control-sm text-center shadow-sm" oninput="updateStyle('size')" style="width:60px" title="大小/粗細">
+                            <input type="color" id="mainColor" value="#ffff00" class="form-control form-control-color form-control-sm border-0 shadow-sm" oninput="updateStyle('color')" title="顏色">
+                        </div>
+                        <button id="boldBtn" class="btn btn-outline-dark btn-sm shadow-sm" onclick="toggleBold()"><i class="bi bi-type-bold"></i></button>
+                        <button id="underlineBtn" class="btn btn-outline-dark btn-sm shadow-sm" onclick="toggleUnderlineMode()" title="底線模式：選取文字自動加底線">
+                            <i class="bi bi-type-underline"></i>
+                        </button>
+                    </div>
+                    <div class="vr mx-1"></div>
+                    <div class="btn-group shadow-sm">
+                        <button id="highlightBtn" class="btn btn-outline-dark btn-sm px-3 shadow-sm" onclick="toggleHighlightMode()"><i class="bi bi-highlighter"></i>螢光筆</button>
+                        <button id="drawBtn" class="btn btn-outline-dark btn-sm px-3" onclick="toggleDrawMode()"><i class="bi bi-pen"></i> 繪圖</button>
+                        <button id="textBtn" class="btn btn-outline-dark btn-sm px-3" onclick="addText()"><i class="bi bi-type"></i> 文字</button>
+                        <button id="stickyBtn" class="btn btn-outline-dark btn-sm px-3" onclick="toggleStickyMode()"><i class="bi bi-chat-square-dots"></i> 便籤</button>
+                        <button class="btn btn-outline-dark btn-sm px-3" onclick="document.getElementById('imgInput').click()"><i class="bi bi-image"></i> 圖片</button>
+                        <div class="btn-group dropup shadow-sm">
+                            <button type="button" class="btn btn-outline-primary btn-sm px-3 dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false" data-bs-auto-close="outside">Ω 符號</button>
+                            <div class="dropdown-menu p-2 mb-1 shadow" style="width: 320px;">
+                                <ul class="nav nav-tabs nav-tabs-sm mb-2" id="symbolTabs" role="tablist" style="font-size: 0.85rem; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden;"></ul>                              
+                                <div class="tab-content" id="symbolTabContent"></div>
+                            </div>
+                        </div>
+                    </div>
+                    <input type="file" id="imgInput" hidden accept="image/*">
+                    <div class="vr mx-1"></div>
+                    <button id="selectObjBtn" class="btn btn-outline-dark btn-sm px-3 shadow-sm" onclick="toggleSelectObjectMode()"><i class="bi bi-cursor-fill"></i></button>
+                    <button class="btn btn-outline-dark btn-sm shadow-sm px-3" onclick="selectAll()" title="全選 (Ctrl+A)">全選</button>
+                    <button class="btn btn-outline-danger btn-sm shadow-sm px-3" onclick="deleteObj()">刪除</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal fade" id="noteModal" tabindex="-1" data-bs-backdrop="static">
+        <div class="modal-dialog modal-dialog-centered modal-sm">
+            <div class="modal-content shadow border-0">
+                <div class="modal-header bg-warning text-dark border-0 py-2">
+                    <h6 class="modal-title fw-bold"><i class="bi bi-sticky me-2"></i>便籤內容與附件</h6>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <textarea id="noteTextContent" class="form-control mb-3" rows="4" placeholder="輸入詳細內容..."></textarea>
+                    <div id="noteImagePreviewContainer" class="text-center mb-2" style="display:none;">
+                        <img id="noteImagePreview" class="img-thumbnail w-100" style="max-height: 150px; object-fit: contain;">
+                        <button type="button" class="btn btn-sm btn-link text-danger text-decoration-none" onclick="removeNoteImage()">移除附件</button>
+                    </div>
+                    <button type="button" class="btn btn-outline-dark btn-sm w-100" onclick="document.getElementById('noteImgInput').click()">
+                        <i class="bi bi-image me-1"></i>上傳圖片附件
+                    </button>
+                    <input type="file" id="noteImgInput" hidden accept="image/*" onchange="handleNoteImgChange(this)">
+                </div>
+                <div class="modal-footer border-0">
+                    <button type="button" class="btn btn-dark btn-sm w-100" onclick="saveStickyContent()">確認儲存</button>
+                </div>
+            </div>
+        </div>
+    </div>
+    <script src="/static/vendor/jquery/jquery.min.js"></script>
+    <script src="/static/vendor/jquery-easy-loading/jquery.loading.min.js"></script>
+    <script src="/static/vendor/bootstrap/js/bootstrap.bundle.min.js"></script>
+    <script src="/static/vendor/sweetalert2/sweetalert2.all.min.js"></script>
+    <script src="/static/vendor/pdfjs/pdf.min.js"></script>
+    <script src="/static/vendor/fabric/fabric.min.js"></script>
+    <script>pdfjsLib.GlobalWorkerOptions.workerSrc = '/static/vendor/pdfjs/pdf.worker.min.js';</script> 
+    <script>
+    window.MathJax = {
+    tex: { inlineMath: [['$', '$'], ['\\(', '\\)']] },
+    svg: { fontCache: 'global' }
+    };
+    </script>
+    <script src="/static/vendor/mathlive/mathlive.js"></script>
+    <script src="/static/vendor/mathjax/tex-svg.js"></script>
+    <script src="/static/js/edit_rust.js"></script>
+</body>
+</html>
+

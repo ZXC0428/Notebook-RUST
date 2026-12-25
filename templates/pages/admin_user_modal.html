@@ -1,0 +1,58 @@
+    <!-- User Modal -->
+    <div class="modal fade" id="userModal" tabindex="-1" data-bs-backdrop="static">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content shadow">
+                <div class="modal-header border-bottom-0 pb-0">
+                    <h5 class="modal-title fw-bold" id="modalTitle">新增使用者</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body pt-4">
+                    <form id="userForm">
+                        <input type="hidden" id="actionType" value="add">
+                        <input type="hidden" id="hiddenGuid">
+
+                        <div class="mb-3">
+                            <label for="userId" class="form-label small text-secondary">編號 (ID)</label>
+                            <input type="text" class="form-control" id="userId" placeholder="請輸入編號" required>
+                        </div>
+
+                        <div class="mb-3">
+                            <label for="userName" class="form-label small text-secondary">姓名</label>
+                            <input type="text" class="form-control" id="userName" placeholder="請輸入姓名" required>
+                        </div>
+
+                        <div class="mb-3">
+                            <label for="userPassword" class="form-label small text-secondary">密碼</label>
+                            <input type="password" class="form-control" id="userPassword" placeholder="輸入密碼">
+                            <div class="form-text text-muted small" id="passwordHelp" style="display:none;">若留空則不修改密碼。</div>
+                        </div>
+
+                        <div class="row g-3">
+                            <div class="col-md-6 mb-3">
+                                <label for="userPosition" class="form-label small text-secondary">職位</label>
+                                <select class="form-select" id="userPosition">
+                                    <option value="Admin">管理員 (Admin)</option>
+                                    <option value="Doctor">醫師 (Doctor)</option>
+                                    <option value="Nurse">護理師 (Nurse)</option>
+                                    <option value="CTR">癌登師 (CTR)</option>
+                                    <option value="IT">資訊部 (IT)</option>
+                                    <option value="Staff">一般員工 (Staff)</option>
+                                    <option value="Other">其他 (Other)</option>
+                                </select>
+                            </div>
+                            <div class="col-md-6 mb-3">
+                                <label for="userLocation" class="form-label small text-secondary">地點</label>
+                                <input type="text" class="form-control" id="userLocation" placeholder="例如: 虎尾臺大醫院">
+                            </div>
+                        </div>
+                    </form>
+                </div>
+                <div class="modal-footer border-top-0 pt-0 pb-4">
+                    <button type="button" class="btn btn-light px-4" data-bs-dismiss="modal">取消</button>
+                    <button type="button" class="btn btn-dark px-4" onclick="saveUser()">儲存</button>
+                </div>
+            </div>
+        </div>
+    </div>
+<!--EXTRA_JS-->
+    <script src="/static/js/admin.js"></script>

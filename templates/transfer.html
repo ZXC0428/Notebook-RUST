@@ -1,0 +1,75 @@
+<!DOCTYPE html><html lang="zh-TW"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PDF做筆記</title><link rel="icon" href="/static/logo.ico"><link href="/static/vendor/google-fonts/fonts.css" rel="stylesheet"><link href="/static/vendor/bootstrap/css/bootstrap.min.css" rel="stylesheet"><link href="/static/vendor/bootstrap-icons/font/bootstrap-icons.css" rel="stylesheet"><link href="/static/css/navbar.css" rel="stylesheet"><link href="/static/css/mapping.css" rel="stylesheet"><style>@media(max-width:991.98px){.navbar.fixed-top{position:relative}.navbar .navbar-collapse{margin:0;padding:0}.navbar-nav{flex-direction:row;gap:1rem}.navbar-nav .nav-link{height:auto;padding:.5rem!important}main.container-fluid{margin-top:20px!important}}</style></head><body><nav class="navbar navbar-expand-lg fixed-top shadow-sm navbar-light bg-white">
+        <div class="container-fluid px-4 px-lg-5 mx-xl-3">
+            <a class="navbar-brand d-flex align-items-center gap-2" href="/">
+                <h5 class="m-0 fw-bold text-dark">
+                    <img src="/static/logo.png" alt="logo" style="height: 40px;"> PDF做筆記
+                </h5>
+            </a>
+            
+            <button class="navbar-toggler border-0 shadow-none" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav" aria-controls="navbarNav" aria-expanded="false" aria-label="Toggle navigation">
+                <span class="navbar-toggler-icon"></span>
+            </button>
+
+            <div class="collapse navbar-collapse" id="navbarNav">
+                <ul class="navbar-nav mx-auto fw-medium small">
+                    <li class="nav-item">
+                        <a class="nav-link " href="/docVersion" data-text="文件版本">文件版本</a>
+                    </li>  
+                    <li class="nav-item">
+                        <a class="nav-link " href="/mapping" data-text="版本比對">版本比對</a>
+                    </li>        
+                    <li class="nav-item">
+                        <a class="nav-link " href="/notes" data-text="筆記轉移">筆記轉移</a>
+                    </li>  
+                    <li class="nav-item admin-placeholder d-none"><a class="nav-link" href="/admin/users">使用者管理</a></li><li class="nav-item admin-placeholder d-none"><a class="nav-link" href="/admin/system_log">系統日誌</a></li>             
+                </ul>
+            </div>
+
+            <div class="d-flex align-items-center">
+                <div class="dropdown me-3">
+                    <a class="text-secondary position-relative text-decoration-none" href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false" id="notifDropdown">
+                        <i class="bi bi-bell-fill fs-5"></i>
+                        <span class="position-absolute top-0 start-100 translate-middle p-1 bg-danger border rounded-circle d-none" id="notifBadge">
+                            <span class="visually-hidden">New alerts</span>
+                        </span>
+                    </a>
+                    <ul class="dropdown-menu dropdown-menu-end shadow border-0 mt-2 p-0" style="width: 280px; max-height: 350px; overflow-y: auto;" id="notifList">
+                        <li><h6 class="dropdown-header border-bottom py-2 d-flex justify-content-between align-items-center">系統通知 <button class="btn btn-sm btn-link text-decoration-none p-0 text-muted" onclick="clearNotifs()">清除全部</button></h6></li>
+                        <div id="notifItems">
+                            <li class="text-center text-muted small py-3" id="noNotifText">目前沒有新通知</li>
+                        </div>
+                    </ul>
+                </div>
+
+                <div class="dropdown">
+                    <button class="btn btn-light dropdown-toggle d-flex align-items-center border-0 bg-transparent" type="button" data-bs-toggle="dropdown" aria-expanded="false">
+                        <div class="rounded-circle user-avatar-circle text-white d-flex justify-content-center align-items-center me-2 shadow-sm">
+                            <span id="nav-avatar">U</span>
+                        </div>
+                        <span class="d-none d-md-block fw-medium"><span id="nav-name"></span></span>
+                    </button>
+                <ul class="dropdown-menu dropdown-menu-end shadow border-0 mt-2">
+                    <li><span class="dropdown-item-text small">編號: <span id="nav-id"></span></span></li>
+                    <li><span class="dropdown-item-text small">職位: <span id="nav-position"></span></span></li>
+                    <li><hr class="dropdown-divider"></li>
+                    <li>
+                        <a class="dropdown-item d-flex align-items-center disabled" aria-disabled="true" title="功能移植中" href="#">
+                            <i class="bi bi-person-vcard me-2"></i>使用者資訊
+                        </a>
+                    </li>
+                    <li>
+                        <a class="dropdown-item text-danger d-flex align-items-center" href="#" onclick="event.preventDefault();document.getElementById('nav-logout').submit()">
+                            <i class="bi bi-box-arrow-right me-2"></i>登出
+                        </a>
+                    </li>
+                </ul>
+                </div>
+            </div>
+        </div>
+    <form id="nav-logout" action="/logout" method="post" hidden></form></nav><main class="container-fluid px-4 px-lg-5 mx-xl-3" style="margin-top:90px"><div class="card bg-light shadow-sm rounded-3 mb-4"><div class="card-body p-4"><h5 class="fw-bold mb-1">PDF筆記轉移</h5><p class="text-muted small mb-4">請選擇已發布的版本比對紀錄，以及含有筆記的舊版 PDF</p><form id="transfer"><div class="row g-3 align-items-end"><div class="col-md-5"><label class="form-label" for="mapping_id">選擇版本比對紀錄</label><select class="form-select" id="mapping_id" required><option value="" disabled selected>請選擇已發布的比對紀錄...</option></select></div><div class="col-md-5"><label class="form-label" for="annotated_pdf">含有筆記的舊版 PDF</label><input class="form-control" id="annotated_pdf" type="file" accept=".pdf,application/pdf" required></div><div class="col-md-2"><button id="submit" class="btn btn-dark w-100">開始轉移</button></div></div></form><div id="status" class="mt-3" role="status" hidden></div></div></div><div class="alert border-secondary bg-secondary bg-opacity-10 text-secondary-emphasis"><ul class="small mb-0 ps-3"><li>筆記轉移作業會需要花費一些時間執行，請耐心等候</li><li>轉移效果會盡量依照版本比對結果，將筆記轉移到新版對應的位置。</li><li>由於新舊排版的變動，轉移出來的檔案可能需要調整。</li></ul></div><div class="card shadow-sm rounded-3 mb-4"><div class="card-header bg-white border-bottom py-3"><h5 class="mb-0 text-secondary">筆記轉移紀錄</h5></div><div class="card-body bg-light" id="transfer-history"></div></div></main><script>const form=document.querySelector('#transfer'),button=document.querySelector('#submit'),status=document.querySelector('#status');form.addEventListener('submit',async e=>{e.preventDefault();button.disabled=true;status.hidden=false;status.textContent='正在比對頁碼並轉移註解，請稍候…';try{const payload=new FormData();payload.append('mapping_id',document.querySelector('#mapping_id').value);payload.append('pdf',document.querySelector('#annotated_pdf').files[0]);const r=await fetch('/api/transfers/run',{method:'POST',body:payload});if(!r.ok){let d;try{d=await r.json()}catch{}throw new Error(d?.message||`轉移失敗 (${r.status})`)}const blob=await r.blob(),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='Notebook-RUST_筆記轉移.pdf';a.click();URL.revokeObjectURL(url);const copied=r.headers.get('x-copied-annotations')||'—',moved=r.headers.get('x-relocated-annotations')||'—',ms=r.headers.get('x-elapsed-ms')||'—';status.textContent=`轉移完成並已下載 PDF。耗時：${(Number(ms)/1000).toFixed(2)} 秒；複製註解：${copied}；重新定位：${moved}。`;document.querySelector('#transfer-history').replaceChildren();await loadHistory()}catch(err){status.textContent=err.message}finally{button.disabled=false}});async function loadVersions(){try{const r=await fetch('/api/mapping/history');if(!r.ok)throw Error('讀取比對紀錄失敗');const values=await r.json(),select=document.querySelector('#mapping_id');for(const v of values.filter(v=>v.published&&v.status===1)){const option=document.createElement('option');option.value=v.id;option.textContent=(v.old_version||v.old_name)+' → '+(v.new_version||v.new_name)+'　'+v.time;select.append(option)}}catch(e){status.hidden=false;status.textContent=e.message}}loadVersions();async function loadHistory(){const box=document.querySelector('#transfer-history');try{const r=await fetch('/api/home');if(!r.ok)throw Error('無法讀取筆記轉移紀錄');const d=await r.json();if(!d.history.length){box.textContent='目前沒有筆記轉移紀錄';return}for(const item of d.history){const card=document.createElement('div');card.className='card doc-card transition-all shadow-sm rounded-3 mb-3';const body=document.createElement('div');body.className='card-body p-3 p-md-4 d-flex flex-column flex-md-row align-items-md-center gap-3';const icon=document.createElement('div');icon.className='bg-secondary bg-opacity-10 rounded-3 p-2 d-flex align-items-center justify-content-center flex-shrink-0';icon.style.cssText='width:50px;height:50px';icon.innerHTML='<i class="bi bi-journal-arrow-up fs-3 text-secondary"></i>';const info=document.createElement('div');info.className='flex-grow-1 overflow-hidden ms-md-2';const title=document.createElement('h6');title.className='fw-bold mb-2 text-dark text-truncate';title.textContent=item.name;const detail=document.createElement('div');detail.className='d-flex flex-wrap align-items-center gap-4 small text-muted';detail.textContent=`對應比對版本：v${item.old||'—'} → v${item.new||'—'}　轉移時間：${item.time}`;const badge=document.createElement('span');badge.className='badge bg-success bg-opacity-10 text-success border border-success border-opacity-10 fw-normal';badge.textContent=item.result.toLowerCase().endsWith('.pdf')?'success':item.result;detail.append(badge);info.append(title,detail);body.append(icon,info);if(item.result.toLowerCase().endsWith('.pdf')){const link=document.createElement('a');link.className='btn btn-sm btn-outline-dark mt-2';link.textContent='下載';link.href='/api/transfers/'+encodeURIComponent(item.id);body.append(link)}card.append(body);box.append(card)}}catch(e){box.textContent=e.message}}loadHistory();</script><footer class="footer fixed-bottom py-2 bg-white border-top shadow-sm"><div class="container text-center"><span class="text-muted small">© 2026 國立臺灣大學醫學院附設醫院雲林分院腫瘤醫學部暨腫瘤中心癌登小組 &amp; 國立虎尾科技大學．人工智慧暨巨量資料實驗室</span></div></footer><script src="/static/vendor/bootstrap/js/bootstrap.bundle.min.js"></script><script src="/static/js/site_nav.js"></script></body></html>
+
+
+
+
+
+

@@ -1,0 +1,87 @@
+<!DOCTYPE html><html lang="zh-TW"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>文件版本 - PDF做筆記</title><link rel="icon" href="/static/logo.ico"><link href="/static/vendor/google-fonts/fonts.css" rel="stylesheet"><link href="/static/vendor/bootstrap/css/bootstrap.min.css" rel="stylesheet"><link href="/static/vendor/bootstrap-icons/font/bootstrap-icons.css" rel="stylesheet"><link href="/static/css/navbar.css" rel="stylesheet"><link href="/static/css/docVersion.css" rel="stylesheet"><style>@media(max-width:991.98px){.navbar.fixed-top{position:relative}.navbar .navbar-collapse{margin:0;padding:0}.navbar-nav{flex-direction:row;gap:1rem}.navbar-nav .nav-link{height:auto;padding:.5rem!important}main.container-fluid{margin-top:20px!important}}</style></head><body>
+<nav class="navbar navbar-expand-lg fixed-top shadow-sm navbar-light bg-white">
+        <div class="container-fluid px-4 px-lg-5 mx-xl-3">
+            <a class="navbar-brand d-flex align-items-center gap-2" href="/">
+                <h5 class="m-0 fw-bold text-dark">
+                    <img src="/static/logo.png" alt="logo" style="height: 40px;"> PDF做筆記
+                </h5>
+            </a>
+            
+            <button class="navbar-toggler border-0 shadow-none" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav" aria-controls="navbarNav" aria-expanded="false" aria-label="Toggle navigation">
+                <span class="navbar-toggler-icon"></span>
+            </button>
+
+            <div class="collapse navbar-collapse" id="navbarNav">
+                <ul class="navbar-nav mx-auto fw-medium small">
+                    <li class="nav-item">
+                        <a class="nav-link " href="/docVersion" data-text="文件版本">文件版本</a>
+                    </li>  
+                    <li class="nav-item">
+                        <a class="nav-link " href="/mapping" data-text="版本比對">版本比對</a>
+                    </li>        
+                    <li class="nav-item">
+                        <a class="nav-link " href="/notes" data-text="筆記轉移">筆記轉移</a>
+                    </li>  
+                    <li class="nav-item admin-placeholder d-none"><a class="nav-link" href="/admin/users">使用者管理</a></li><li class="nav-item admin-placeholder d-none"><a class="nav-link" href="/admin/system_log">系統日誌</a></li>             
+                </ul>
+            </div>
+
+            <div class="d-flex align-items-center">
+                <div class="dropdown me-3">
+                    <a class="text-secondary position-relative text-decoration-none" href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false" id="notifDropdown">
+                        <i class="bi bi-bell-fill fs-5"></i>
+                        <span class="position-absolute top-0 start-100 translate-middle p-1 bg-danger border rounded-circle d-none" id="notifBadge">
+                            <span class="visually-hidden">New alerts</span>
+                        </span>
+                    </a>
+                    <ul class="dropdown-menu dropdown-menu-end shadow border-0 mt-2 p-0" style="width: 280px; max-height: 350px; overflow-y: auto;" id="notifList">
+                        <li><h6 class="dropdown-header border-bottom py-2 d-flex justify-content-between align-items-center">系統通知 <button class="btn btn-sm btn-link text-decoration-none p-0 text-muted" onclick="clearNotifs()">清除全部</button></h6></li>
+                        <div id="notifItems">
+                            <li class="text-center text-muted small py-3" id="noNotifText">目前沒有新通知</li>
+                        </div>
+                    </ul>
+                </div>
+
+                <div class="dropdown">
+                    <button class="btn btn-light dropdown-toggle d-flex align-items-center border-0 bg-transparent" type="button" data-bs-toggle="dropdown" aria-expanded="false">
+                        <div class="rounded-circle user-avatar-circle text-white d-flex justify-content-center align-items-center me-2 shadow-sm">
+                            <span id="nav-avatar">U</span>
+                        </div>
+                        <span class="d-none d-md-block fw-medium"><span id="nav-name"></span></span>
+                    </button>
+                <ul class="dropdown-menu dropdown-menu-end shadow border-0 mt-2">
+                    <li><span class="dropdown-item-text small">編號: <span id="nav-id"></span></span></li>
+                    <li><span class="dropdown-item-text small">職位: <span id="nav-position"></span></span></li>
+                    <li><hr class="dropdown-divider"></li>
+                    <li>
+                        <a class="dropdown-item d-flex align-items-center disabled" aria-disabled="true" title="功能移植中" href="#">
+                            <i class="bi bi-person-vcard me-2"></i>使用者資訊
+                        </a>
+                    </li>
+                    <li>
+                        <a class="dropdown-item text-danger d-flex align-items-center" href="#" onclick="event.preventDefault();document.getElementById('nav-logout').submit()">
+                            <i class="bi bi-box-arrow-right me-2"></i>登出
+                        </a>
+                    </li>
+                </ul>
+                </div>
+            </div>
+        </div>
+    <form id="nav-logout" action="/logout" method="post" hidden></form></nav>
+<main class="container-fluid px-4 px-lg-5 mx-xl-3" style="margin-top:90px">
+<div class="admin-control card bg-light shadow-sm rounded-3 mb-4 d-none"><div class="card-body p-4"><h5 class="fw-bold mb-1">發布版本</h5><p class="text-muted small mb-4">請上傳癌登手冊版本更新PDF</p><form id="upload"><div class="row g-3 align-items-end"><div class="col-md-4"><label class="form-label" for="file">選擇檔案</label><input type="file" class="form-control" id="file" name="file" accept=".pdf,application/pdf" required></div><div class="col-md-3"><label class="form-label" for="version">版本號</label><input type="text" class="form-control" id="version" name="version" placeholder="例如 v1.0" maxlength="100"></div><div class="col-md-3"><label class="form-label" for="author">作者</label><input type="text" class="form-control" id="author" name="author" maxlength="100"></div><div class="col-md-2 d-grid"><button id="submit" type="submit" class="btn btn-primary">發布版本</button></div></div></form><p id="status" class="mt-3 mb-0" role="status"></p></div></div>
+<div class="card shadow-sm rounded-3"><div class="card-header bg-white border-bottom py-3 d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3"><h5 class="mb-0 text-secondary">文件版本</h5><div class="d-flex align-items-center flex-wrap gap-2 justify-content-md-end"><button type="button" class="btn btn-sm btn-outline-secondary px-3" id="selectAllBtn">全選</button><button type="button" class="admin-control btn btn-sm btn-outline-secondary px-3 d-none" id="batchDeleteBtn">批次刪除</button><div class="d-flex align-items-center m-0 gap-2 ms-md-2"><label for="sort_by" class="form-label mb-0 text-muted small text-nowrap">排序方式</label><select id="sort_by" class="form-select form-select-sm" style="width:auto"><option value="FileName">檔名</option><option value="Version">版本</option><option value="Pages">頁碼</option><option value="Size">檔案大小</option><option value="UploadTime" selected>上傳時間</option></select></div></div></div><div class="card-body p-4 bg-light rounded-bottom"><div id="versions" class="row g-3"></div></div></div></main>
+<footer class="footer fixed-bottom py-2 bg-white border-top shadow-sm"><div class="container text-center"><span class="text-muted small">© 2026 國立臺灣大學醫學院附設醫院雲林分院腫瘤醫學部暨腫瘤中心癌登小組 &amp; 國立虎尾科技大學．人工智慧暨巨量資料實驗室</span></div></footer>
+<div class="modal fade" id="editModal" tabindex="-1"><div class="modal-dialog modal-dialog-centered"><form id="editForm" class="modal-content border-0 shadow"><div class="modal-header border-0 pb-0"><h5 class="modal-title fw-bold">編輯文件資訊</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div><div class="modal-body py-4"><input type="hidden" id="edit_id"><label class="form-label small text-secondary" for="edit_filename">檔名</label><input class="form-control mb-3" id="edit_filename" maxlength="512" required><label class="form-label small text-secondary" for="edit_version">版本號</label><input class="form-control mb-3" id="edit_version" maxlength="100"><label class="form-label small text-secondary" for="edit_author">作者</label><input class="form-control" id="edit_author" maxlength="100"></div><div class="modal-footer border-0 pt-0 pb-4"><button type="button" class="btn btn-light px-4" data-bs-dismiss="modal">取消</button><button type="submit" class="btn btn-primary px-4">儲存變更</button></div></form></div></div><script src="/static/vendor/bootstrap/js/bootstrap.bundle.min.js"></script><script>
+const status=document.querySelector('#status'),list=document.querySelector('#versions');let records=[];
+function fmtSize(bytes){return (Number(bytes||0)/1024).toFixed(1)+' KB'}
+function render(){list.replaceChildren();const key=document.querySelector('#sort_by').value;records.sort((a,b)=>key==='FileName'?a.file_name.localeCompare(b.file_name,'zh-Hant'):key==='Version'?(a.version||'').localeCompare(b.version||'','zh-Hant'):key==='Pages'?a.pages-b.pages:key==='Size'?a.size-b.size:(a.upload_time||'').localeCompare(b.upload_time||''));if(!records.length){const empty=document.createElement('div');empty.className='col-12 text-center py-5';empty.innerHTML='<i class="bi bi-inbox fs-1 text-muted d-block mb-3"></i>';const t=document.createElement('span');t.className='text-muted';t.textContent='目前尚無任何文件資料';empty.append(t);list.append(empty);return}for(const v of records){const col=document.createElement('div');col.className='col-12';const card=document.createElement('div');card.className='card doc-card transition-all border shadow-sm rounded-3';const body=document.createElement('div');body.className='card-body p-3 p-md-4 d-flex flex-column flex-md-row align-items-md-center gap-3';const check=document.createElement('div');check.className='form-check';const cb=document.createElement('input');cb.className='form-check-input custom-gray-check doc-checkbox';cb.type='checkbox';cb.value=v.id;check.append(cb);const icon=document.createElement('div');icon.className='bg-danger bg-opacity-10 rounded-3 p-2 d-flex align-items-center justify-content-center flex-shrink-0';icon.style.cssText='width:50px;height:50px';icon.innerHTML='<i class="bi bi-file-earmark-pdf fs-3 text-danger"></i>';const info=document.createElement('div');info.className='flex-grow-1 overflow-hidden ms-md-2';const first=document.createElement('div');first.className='d-flex align-items-center mb-2 gap-2 flex-wrap';const name=document.createElement('h6');name.className='fw-bold mb-0 text-dark text-truncate';name.style.maxWidth='100%';name.title=v.file_name;name.textContent=v.file_name;const badge=document.createElement('span');badge.className='badge bg-warning text-dark border fw-normal px-2 py-1';badge.textContent=v.version||'';const spec=document.createElement('small');spec.className='text-muted ms-2';spec.textContent=`${v.pages} 頁 • ${fmtSize(v.size)}`;first.append(name,badge,spec);const second=document.createElement('div');second.className='d-flex flex-wrap gap-4 small text-muted';for(const [label,value] of [['作者：',v.author||''],['上傳者：',v.uploader||''],['發布日期：',v.upload_time||'']]){const item=document.createElement('div');const l=document.createElement('span');l.style.fontSize='.8rem';l.textContent=label;const val=document.createElement('span');val.className='text-dark fw-bold';val.textContent=value;item.append(l,val);second.append(item)}info.append(first,second);const actions=document.createElement('div');actions.className='d-flex gap-2 ms-md-auto flex-shrink-0 mt-3 mt-md-0';const dl=document.createElement('a');dl.className='btn btn-sm btn-outline-success px-3';dl.textContent='下載';dl.href='/api/versions/'+encodeURIComponent(v.id)+'?download=1';const preview=document.createElement('a');preview.className='btn btn-sm btn-outline-dark px-3';preview.textContent='預覽';preview.href='/api/versions/'+encodeURIComponent(v.id);preview.target='_blank';const edit=document.createElement('button');edit.className='admin-control btn btn-sm btn-outline-primary px-3 d-none';edit.textContent='編輯';edit.onclick=()=>{document.querySelector('#edit_id').value=v.id;document.querySelector('#edit_filename').value=(v.file_name||'').replace(/\.pdf$/i,'');document.querySelector('#edit_version').value=v.version;document.querySelector('#edit_author').value=v.author;new bootstrap.Modal(document.querySelector('#editModal')).show()};const remove=document.createElement('button');remove.className='admin-control btn btn-sm btn-outline-danger px-3 d-none';remove.textContent='刪除';remove.onclick=()=>removeVersion(v);actions.append(dl,preview,edit,remove);body.append(check,icon,info,actions);card.append(body);col.append(card);list.append(col)}document.querySelectorAll('.admin-control').forEach(x=>{if(window.__isAdmin) x.classList.remove('d-none')})}
+async function removeVersion(v){if(!confirm(`確定要刪除「${v.file_name}」嗎？`))return;const r=await fetch('/api/versions/'+encodeURIComponent(v.id),{method:'DELETE'});const d=await r.json().catch(()=>({}));if(!r.ok)status.textContent=d.message||'刪除失敗';if(r.ok)await refresh()}
+async function refresh(){try{const r=await fetch('/api/versions');const d=await r.json();if(!r.ok)throw new Error(d.message||'讀取失敗');records=d;render()}catch(e){status.textContent=e.message||'讀取失敗'}}
+document.querySelector('#sort_by').addEventListener('change',render);document.querySelector('#selectAllBtn').addEventListener('click',e=>{const boxes=[...document.querySelectorAll('.doc-checkbox')];const on=boxes.some(x=>!x.checked);boxes.forEach(x=>x.checked=on);e.currentTarget.textContent=on?'取消全選':'全選'});document.querySelector('#batchDeleteBtn').addEventListener('click',async()=>{const ids=[...document.querySelectorAll('.doc-checkbox:checked')].map(x=>x.value);if(!ids.length){status.textContent='未選取任何檔案';return}if(!confirm('確定要刪除選取的檔案嗎？'))return;for(const id of ids){const r=await fetch('/api/versions/'+encodeURIComponent(id),{method:'DELETE'});if(!r.ok){const d=await r.json().catch(()=>({}));status.textContent=d.message||'部分檔案刪除失敗'}}await refresh()});document.querySelector('#editForm').addEventListener('submit',async e=>{e.preventDefault();const id=document.querySelector('#edit_id').value;try{const r=await fetch('/api/versions/'+encodeURIComponent(id),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({file_name:document.querySelector('#edit_filename').value,version:document.querySelector('#edit_version').value,author:document.querySelector('#edit_author').value})});const d=await r.json();if(!r.ok)throw new Error(d.message);bootstrap.Modal.getInstance(document.querySelector('#editModal')).hide();await refresh()}catch(err){status.textContent=err.message}});document.querySelector('#upload').addEventListener('submit',async e=>{e.preventDefault();const button=document.querySelector('#submit');button.disabled=true;status.hidden=true;try{const r=await fetch('/api/versions',{method:'POST',body:new FormData(e.target)});const d=await r.json();if(!r.ok)throw new Error(d.message);e.target.reset();await refresh()}catch(err){status.hidden=false;status.textContent=err.message||'上傳失敗'}finally{button.disabled=false}});refresh();
+document.addEventListener('rust-user-ready',render);refresh();
+</script><script src="/static/js/site_nav.js"></script></body></html>
+
+
+
+

@@ -1,0 +1,67 @@
+.top-section {
+    flex-shrink: 0;
+    margin-bottom: 2rem;
+}
+
+.card-form {
+    border-radius: 12px;
+    background-color: #fff;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+}
+
+.bottom-section {
+    flex: 1;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    background-color: #fff;
+    border-radius: 12px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+}
+
+.table-header-title {
+    padding: 1rem 1.5rem;
+    border-bottom: 1px solid #f1f5f9;
+}
+
+.table thead th { 
+    font-weight: 600;
+    color: #475569;
+    background-color: #f1f5f9;
+    border-bottom: 1px solid #e2e8f0;
+    font-size: 0.85rem;
+    padding: 1rem 1.5rem;
+}
+
+.table tbody td {
+    vertical-align: middle;
+    padding: 1rem 1.5rem;
+    color: #000000;
+    border-bottom: 1px solid #f1f5f9;
+}
+
+.table-hover tbody tr:hover {
+    background-color: #f8fafc;
+}
+
+.custom-gray-check:checked {
+    background-color: #8c8c8c !important;
+    border-color: #8c8c8c !important;
+}
+.custom-gray-check:focus {
+    box-shadow: 0 0 0 0.25rem rgba(140, 140, 140, 0.25) !important;
+    border-color: #8c8c8c !important;
+}
+.custom-gray-check {
+    border-color: #8c8c8c !important;
+    cursor: pointer;
+}
+
+.doc-card:hover {
+    border: 1px solid #ced4da !important;
+    transform: translateY(-4px);
+    box-shadow: 0 10px 20px rgba(0,0,0,0.08) !important;
+}
+.transition-all {
+    transition: all 0.3s ease;
+}

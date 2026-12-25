@@ -1,0 +1,29 @@
+[package]
+name = "notebook-rust"
+version = "0.1.0"
+edition = "2021"
+publish = false
+default-run = "notebook-rust"
+
+[dependencies]
+lopdf = "0.36"
+csv = "1"
+pdfium-render = { version = "0.9.7", default-features = false, features = ["pdfium_latest", "thread_safe"] }
+axum = { version = "0.8", features = ["multipart"] }
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tiberius = { version = "0.13", default-features = false, features = ["tds73", "native-tls"] }
+tokio-util = { version = "0.7", features = ["compat"] }
+dotenvy = "0.15"
+pbkdf2 = "0.12"
+sha2 = "0.10"
+subtle = "2.6"
+scrypt = "0.11"
+hmac = "0.12"
+uuid = { version = "1", features = ["v4"] }
+regex = "1"
+mupdf = { version = "0.8", default-features = false, features = ["base14-fonts"] }
+
+[patch.crates-io]
+mupdf = { path = 'vendor/mupdf-0.8.0' }

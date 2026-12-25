@@ -1,0 +1,150 @@
+<!DOCTYPE html><html lang="zh-TW"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>首頁 - PDF筆記轉移</title>
+<link rel="icon" href="/static/logo.ico"><link href="/static/vendor/google-fonts/fonts.css" rel="stylesheet"><link href="/static/vendor/bootstrap/css/bootstrap.min.css" rel="stylesheet"><link href="/static/vendor/bootstrap-icons/font/bootstrap-icons.css" rel="stylesheet"><link href="/static/css/navbar.css" rel="stylesheet"><link href="/static/css/index.css" rel="stylesheet"></head><body>
+<nav class="navbar navbar-expand-lg fixed-top shadow-sm navbar-light bg-white">
+        <div class="container-fluid px-4 px-lg-5 mx-xl-3">
+            <a class="navbar-brand d-flex align-items-center gap-2" href="/">
+                <h5 class="m-0 fw-bold text-dark">
+                    <img src="/static/logo.png" alt="logo" style="height: 40px;"> PDF做筆記
+                </h5>
+            </a>
+            
+            <button class="navbar-toggler border-0 shadow-none" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav" aria-controls="navbarNav" aria-expanded="false" aria-label="Toggle navigation">
+                <span class="navbar-toggler-icon"></span>
+            </button>
+
+            <div class="collapse navbar-collapse" id="navbarNav">
+                <ul class="navbar-nav mx-auto fw-medium small">
+                    <li class="nav-item">
+                        <a class="nav-link " href="/docVersion" data-text="文件版本">文件版本</a>
+                    </li>  
+                    <li class="nav-item">
+                        <a class="nav-link " href="/mapping" data-text="版本比對">版本比對</a>
+                    </li>        
+                    <li class="nav-item">
+                        <a class="nav-link " href="/notes" data-text="筆記轉移">筆記轉移</a>
+                    </li>  
+                    <li class="nav-item admin-placeholder d-none"><a class="nav-link" href="/admin/users">使用者管理</a></li><li class="nav-item admin-placeholder d-none"><a class="nav-link" href="/admin/system_log">系統日誌</a></li>             
+                </ul>
+            </div>
+
+            <div class="d-flex align-items-center">
+                <div class="dropdown me-3">
+                    <a class="text-secondary position-relative text-decoration-none" href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false" id="notifDropdown">
+                        <i class="bi bi-bell-fill fs-5"></i>
+                        <span class="position-absolute top-0 start-100 translate-middle p-1 bg-danger border rounded-circle d-none" id="notifBadge">
+                            <span class="visually-hidden">New alerts</span>
+                        </span>
+                    </a>
+                    <ul class="dropdown-menu dropdown-menu-end shadow border-0 mt-2 p-0" style="width: 280px; max-height: 350px; overflow-y: auto;" id="notifList">
+                        <li><h6 class="dropdown-header border-bottom py-2 d-flex justify-content-between align-items-center">系統通知 <button class="btn btn-sm btn-link text-decoration-none p-0 text-muted" onclick="clearNotifs()">清除全部</button></h6></li>
+                        <div id="notifItems">
+                            <li class="text-center text-muted small py-3" id="noNotifText">目前沒有新通知</li>
+                        </div>
+                    </ul>
+                </div>
+
+                <div class="dropdown">
+                    <button class="btn btn-light dropdown-toggle d-flex align-items-center border-0 bg-transparent" type="button" data-bs-toggle="dropdown" aria-expanded="false">
+                        <div class="rounded-circle user-avatar-circle text-white d-flex justify-content-center align-items-center me-2 shadow-sm">
+                            <span id="nav-avatar">U</span>
+                        </div>
+                        <span class="d-none d-md-block fw-medium"><span id="nav-name"></span></span>
+                    </button>
+                <ul class="dropdown-menu dropdown-menu-end shadow border-0 mt-2">
+                    <li><span class="dropdown-item-text small">編號: <span id="nav-id"></span></span></li>
+                    <li><span class="dropdown-item-text small">職位: <span id="nav-position"></span></span></li>
+                    <li><hr class="dropdown-divider"></li>
+                    <li>
+                        <a class="dropdown-item d-flex align-items-center disabled" aria-disabled="true" title="功能移植中" href="#">
+                            <i class="bi bi-person-vcard me-2"></i>使用者資訊
+                        </a>
+                    </li>
+                    <li>
+                        <a class="dropdown-item text-danger d-flex align-items-center" href="#" onclick="event.preventDefault();document.getElementById('nav-logout').submit()">
+                            <i class="bi bi-box-arrow-right me-2"></i>登出
+                        </a>
+                    </li>
+                </ul>
+                </div>
+            </div>
+        </div>
+    <form id="nav-logout" action="/logout" method="post" hidden></form></nav>
+<main class="home-page container-fluid px-4 px-lg-5 mx-xl-3">
+    <section class="home-intro bg-dark text-white rounded-4 shadow-sm" aria-labelledby="page-title">
+        <div class="home-intro__main d-flex flex-column justify-content-center">
+            <h1 id="page-title" class="text-white">PDF 筆記轉移與製作</h1>
+            <p class="text-white-50 text-nowrap fw-normal mt-3">專為醫療機構開發的癌症登記手冊，筆記自動遷移平台，提供PDF註記編輯、版本差異比對與資料轉移功能</p>
+        </div>
+        <div class="home-intro__guide" aria-label="使用流程">
+            <span class="guide-label text-white-50 mb-3 d-inline-block">使用流程</span>
+            <ol class="list-unstyled">
+                <li class="mb-2"><b class="badge bg-warning text-dark me-2 rounded-pill px-2 py-1">01</b><span class="text-white fw-medium">上傳 PDF 建立版本</span></li>
+                <li class="mb-2"><b class="badge bg-warning text-dark me-2 rounded-pill px-2 py-1">02</b><span class="text-white fw-medium">執行新舊文件比對</span></li>
+                <li><b class="badge bg-warning text-dark me-2 rounded-pill px-2 py-1">03</b><span class="text-white fw-medium">確認並下載轉移結果</span></li>
+            </ol>
+        </div>
+    </section>
+
+    <section class="upload-section" aria-labelledby="upload-title">
+        <div class="row g-4">
+            <!-- 左側：上傳區 -->
+            <div class="col-lg-5 col-xl-4 d-flex flex-column">
+                <div class="mb-2 text-start">
+                    <h2 class="mb-1" style="font-size: 0.85rem; font-weight: 800; color: #434343;">上傳編輯文件</h2>
+                    <p class="text-muted mb-0" style="font-size: 0.8rem;">提供上傳文件，可以線上直接製作與編輯</p>
+                </div>
+                <div id="dropZone" class="upload-zone flex-grow-1 d-flex flex-column justify-content-center align-items-center text-center p-4" role="button" tabindex="0" aria-label="選擇或拖曳 PDF 文件上傳" style="min-height: 200px;">
+                    <i class="bi bi-cloud-arrow-up display-4 text-secondary opacity-50 mb-3" aria-hidden="true"></i>
+                    <div>
+                        <p class="mb-1 fw-bold text-dark" style="font-size: 0.95rem;">拖曳 PDF 至此處，或點擊選擇檔案</p>
+                        <span class="text-muted" style="font-size: 0.8rem;">僅支援 PDF 格式</span>
+                    </div>
+                    <input type="file" id="pdfInput" accept=".pdf" hidden>
+                </div>
+            </div>
+
+            <!-- 右側：線上製作筆記 (檔案列表) -->
+            <div class="col-lg-7 col-xl-8 d-flex flex-column">
+                <div class="d-flex justify-content-between align-items-end mb-2">
+                    <div>
+                        <h2 class="mb-0" style="font-size: 0.85rem; font-weight: 800; color: #434343;">可編輯文件</h2>
+                    </div>
+                </div>
+                
+                <!-- 固定高度並帶有捲軸的列表區域 -->
+                <div class="flex-grow-1 pe-2" style="height: 320px; overflow-y: auto;" id="doc-list">
+                    <div class="d-flex flex-column gap-2 h-100">
+                        
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <section class="records-section" aria-labelledby="records-title">
+        <div class="section-heading records-heading mb-2" style="margin-bottom: 0.5rem !important;">
+            <div>
+                <h2 id="records-title" class="mb-0" style="font-size: 1.2rem; font-weight: 800; color: #434343;">筆記轉移紀錄</h2>
+            </div>
+            <label class="record-search" for="searchInput">
+                <i class="bi bi-search" aria-hidden="true"></i>
+                <input type="search" id="searchInput" placeholder="搜尋檔名">
+            </label>
+        </div>
+
+        <div class="records-list" id="file-list">
+            
+        </div>
+    </section>
+<p id="status" class="text-danger" role="status"></p></main>
+<footer class="footer fixed-bottom py-2 bg-white border-top shadow-sm"><div class="container text-center"><span class="text-muted small">© 2026 國立臺灣大學醫學院附設醫院雲林分院腫瘤醫學部暨腫瘤中心癌登小組 &amp; 國立虎尾科技大學．人工智慧暨巨量資料實驗室</span></div></footer><script src="/static/vendor/bootstrap/js/bootstrap.bundle.min.js"></script>
+<script>const docs=document.querySelector('#doc-list'),records=document.querySelector('#file-list');function message(container,text){const p=document.createElement('p');p.className=container===docs?'text-center py-5 text-muted bg-light rounded-3 h-100 d-flex flex-column justify-content-center align-items-center border border-dashed':'empty-records';const icon=document.createElement('i');icon.className=container===docs?'bi bi-folder2-open display-4 mb-3 text-secondary opacity-25':'bi bi-journal-x';const caption=document.createElement('p');caption.className='mb-0 small';caption.textContent=text;p.append(icon,caption);container.replaceChildren(p)}async function load(){try{const r=await fetch('/api/home');if(r.status===401){location.href='/login';return}if(!r.ok)throw Error('讀取首頁資料失敗');const d=await r.json();if(!d.documents.length)message(docs,'目前尚無可編輯的文件');else for(const item of d.documents){const card=document.createElement('div');card.className='card shadow-sm doc-item transition-all mb-2';card.style.cursor='pointer';const body=document.createElement('div');body.className='card-body p-2 px-3 d-flex justify-content-between align-items-center';const name=document.createElement('span');name.textContent=`${item.name}　${item.pages} 頁　${item.time}`;name.className='text-truncate fw-medium text-dark flex-grow-1';name.style.cursor='pointer';name.onclick=async()=>{try{const r=await fetch('/api/documents/'+encodeURIComponent(item.id)+'/notes');if(!r.ok)throw Error('無法讀取筆記');const mods=await r.json();localStorage.setItem('currentPdfSession',JSON.stringify({doc_id:item.id,pdf_name:item.id+'.pdf',original_name:item.name,total_pages:item.pages,mods}));location.href='/edit'}catch(e){document.querySelector('#status').textContent=e.message}};const actions=document.createElement('div');actions.className='float-end';const preview=document.createElement('a');preview.href='/api/documents/'+encodeURIComponent(item.id);preview.target='_blank';preview.className='btn btn-sm btn-outline-dark me-2';preview.textContent='預覽';const remove=document.createElement('button');remove.className='btn btn-sm btn-outline-danger';remove.textContent='刪除';remove.onclick=async()=>{if(!confirm('確定刪除「'+item.name+'」？'))return;const r=await fetch('/api/documents/'+encodeURIComponent(item.id),{method:'DELETE'});if(r.ok)location.reload();else document.querySelector('#status').textContent='刪除失敗'};actions.append(preview,remove);body.append(name,actions);card.append(body);docs.append(card)}if(!d.history.length)message(records,'目前尚無筆記轉移紀錄');else for(const item of d.history){const row=document.createElement('article');row.className='record-card list-item';row.dataset.name=item.name.toLowerCase();const documentPart=document.createElement('div');documentPart.className='record-card__document';const icon=document.createElement('div');icon.className='record-card__icon bg-warning-subtle border-warning';icon.innerHTML='<i class="bi bi-journal-arrow-up text-dark" aria-hidden="true"></i>';const info=document.createElement('div'),name=document.createElement('h6'),version=document.createElement('p');name.textContent=item.name;name.title=item.name;version.textContent=(item.old||'原始版本')+' → '+(item.new||'目標版本');info.append(name,version);documentPart.append(icon,info);const action=document.createElement('div');action.className='record-card__action d-flex align-items-center gap-3 justify-content-between';const time=document.createElement('span');time.className='text-muted small text-nowrap';time.textContent=item.time;action.append(time);if(item.result.toLowerCase().endsWith('.pdf')){const link=document.createElement('a');link.className='btn btn-dark bg-dark text-white border-dark';link.href='/api/transfers/'+encodeURIComponent(item.id);link.textContent='下載結果';action.append(link)}else{const state=document.createElement('span');state.className='record-status record-status--processing';state.textContent=item.result;action.append(state)}row.append(documentPart,action);records.append(row)}}catch(e){document.querySelector('#status').textContent=e.message}}const zone=document.querySelector('#dropZone'),input=document.querySelector('#pdfInput');async function upload(file){if(!file)return;const data=new FormData();data.append('pdf',file);document.querySelector('#status').textContent='正在上傳…';try{const r=await fetch('/api/documents',{method:'POST',body:data});const d=await r.json();if(!r.ok)throw Error(d.message);location.reload()}catch(e){document.querySelector('#status').textContent=e.message}}zone.addEventListener('click',()=>input.click());zone.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();input.click()}});input.addEventListener('change',()=>upload(input.files[0]));zone.addEventListener('dragover',e=>e.preventDefault());zone.addEventListener('drop',e=>{e.preventDefault();upload(e.dataTransfer.files[0])});document.querySelector('#searchInput').addEventListener('input',e=>{const q=e.target.value.toLowerCase();records.querySelectorAll('.list-item').forEach(row=>row.hidden=!row.dataset.name.includes(q))});load();</script><script src="/static/js/site_nav.js"></script></body></html>
+
+
+
+
+
+
+
+
+

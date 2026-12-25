@@ -1,0 +1,75 @@
+<main class="home-page container-fluid px-4 px-lg-5 mx-xl-3">
+    <section class="home-intro bg-dark text-white rounded-4 shadow-sm" aria-labelledby="page-title">
+        <div class="home-intro__main d-flex flex-column justify-content-center">
+            <h1 id="page-title" class="text-white">PDF 筆記轉移與製作</h1>
+            <p class="text-white-50 text-nowrap fw-normal mt-3">專為醫療機構開發的癌症登記手冊，筆記自動遷移平台，提供PDF註記編輯、版本差異比對與資料轉移功能</p>
+        </div>
+        <div class="home-intro__guide" aria-label="使用流程">
+            <span class="guide-label text-white-50 mb-3 d-inline-block">使用流程</span>
+            <ol class="list-unstyled">
+                <li class="mb-2"><b class="badge bg-warning text-dark me-2 rounded-pill px-2 py-1">01</b><span class="text-white fw-medium">上傳 PDF 建立版本</span></li>
+                <li class="mb-2"><b class="badge bg-warning text-dark me-2 rounded-pill px-2 py-1">02</b><span class="text-white fw-medium">執行新舊文件比對</span></li>
+                <li><b class="badge bg-warning text-dark me-2 rounded-pill px-2 py-1">03</b><span class="text-white fw-medium">確認並下載轉移結果</span></li>
+            </ol>
+        </div>
+    </section>
+
+    <section class="upload-section" aria-labelledby="upload-title">
+        <div class="row g-4">
+            <!-- 左側：上傳區 -->
+            <div class="col-lg-5 col-xl-4 d-flex flex-column">
+                <div class="mb-2 text-start">
+                    <h2 class="mb-1" style="font-size: 0.85rem; font-weight: 800; color: #434343;">上傳編輯文件</h2>
+                    <p class="text-muted mb-0" style="font-size: 0.8rem;">提供上傳文件，可以線上直接製作與編輯</p>
+                </div>
+                <div id="dropZone" class="upload-zone flex-grow-1 d-flex flex-column justify-content-center align-items-center text-center p-4" role="button" tabindex="0" aria-label="選擇或拖曳 PDF 文件上傳" style="min-height: 200px;">
+                    <i class="bi bi-cloud-arrow-up display-4 text-secondary opacity-50 mb-3" aria-hidden="true"></i>
+                    <div>
+                        <p class="mb-1 fw-bold text-dark" style="font-size: 0.95rem;">拖曳 PDF 至此處，或點擊選擇檔案</p>
+                        <span class="text-muted" style="font-size: 0.8rem;">僅支援 PDF 格式</span>
+                    </div>
+                    <input type="file" id="pdfInput" accept=".pdf" hidden>
+                </div>
+            </div>
+
+            <!-- 右側：線上製作筆記 (檔案列表) -->
+            <div class="col-lg-7 col-xl-8 d-flex flex-column">
+                <div class="d-flex justify-content-between align-items-end mb-2">
+                    <div>
+                        <h2 class="mb-0" style="font-size: 0.85rem; font-weight: 800; color: #434343;">可編輯文件</h2>
+                    </div>
+                </div>
+                
+                <!-- 固定高度並帶有捲軸的列表區域 -->
+                <div class="flex-grow-1 pe-2" style="height: 320px; overflow-y: auto;" id="doc-list">
+                    <div class="d-flex flex-column gap-2 h-100" id="doc-items">
+                        
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <section class="records-section" aria-labelledby="records-title">
+        <div class="section-heading records-heading mb-2" style="margin-bottom: 0.5rem !important;">
+            <div>
+                <h2 id="records-title" class="mb-0" style="font-size: 1.2rem; font-weight: 800; color: #434343;">筆記轉移紀錄</h2>
+            </div>
+            <label class="record-search" for="searchInput">
+                <i class="bi bi-search" aria-hidden="true"></i>
+                <input type="search" id="searchInput" placeholder="搜尋檔名">
+            </label>
+        </div>
+
+        <div class="records-list" id="file-list">
+            
+        </div>
+    </section>
+</main>
+
+<div id="loadingOverlay" class="spinner-overlay">
+    <div class="spinner-border" role="status"><span class="visually-hidden">處理中</span></div>
+    <p id="loadingText">處理中...</p>
+</div>
+<!--EXTRA_JS-->
+    <script src="/static/js/index_rust.js"></script>

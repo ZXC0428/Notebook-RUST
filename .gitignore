@@ -1,0 +1,17 @@
+# 密碼與金鑰
+.env
+.env.*
+!.env.example
+
+# 使用者上傳的 PDF、筆記、比對與轉移紀錄
+/tasks/
+
+# 資料庫檔案與備份
+*.mdf
+*.ldf
+*.bak
+
+# 編譯產物、紀錄檔、本機備份
+/target/
+*.log
+/backup-*/

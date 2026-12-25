@@ -1,0 +1,78 @@
+<!DOCTYPE html><html lang="zh-TW"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PDF做筆記</title><link rel="icon" href="/static/logo.ico"><link href="/static/vendor/google-fonts/fonts.css" rel="stylesheet"><link href="/static/vendor/bootstrap/css/bootstrap.min.css" rel="stylesheet"><link href="/static/vendor/bootstrap-icons/font/bootstrap-icons.css" rel="stylesheet"><link href="/static/css/navbar.css" rel="stylesheet"><link href="/static/css/mapping.css" rel="stylesheet"><style>@media(max-width:991.98px){.navbar.fixed-top{position:relative}.navbar .navbar-collapse{margin:0;padding:0}.navbar-nav{flex-direction:row;gap:1rem}.navbar-nav .nav-link{height:auto;padding:.5rem!important}main.container-fluid{margin-top:20px!important}}</style></head><body><nav class="navbar navbar-expand-lg fixed-top shadow-sm navbar-light bg-white">
+        <div class="container-fluid px-4 px-lg-5 mx-xl-3">
+            <a class="navbar-brand d-flex align-items-center gap-2" href="/">
+                <h5 class="m-0 fw-bold text-dark">
+                    <img src="/static/logo.png" alt="logo" style="height: 40px;"> PDF做筆記
+                </h5>
+            </a>
+            
+            <button class="navbar-toggler border-0 shadow-none" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav" aria-controls="navbarNav" aria-expanded="false" aria-label="Toggle navigation">
+                <span class="navbar-toggler-icon"></span>
+            </button>
+
+            <div class="collapse navbar-collapse" id="navbarNav">
+                <ul class="navbar-nav mx-auto fw-medium small">
+                    <li class="nav-item">
+                        <a class="nav-link " href="/docVersion" data-text="文件版本">文件版本</a>
+                    </li>  
+                    <li class="nav-item">
+                        <a class="nav-link " href="/mapping" data-text="版本比對">版本比對</a>
+                    </li>        
+                    <li class="nav-item">
+                        <a class="nav-link " href="/notes" data-text="筆記轉移">筆記轉移</a>
+                    </li>  
+                    <li class="nav-item admin-placeholder d-none"><a class="nav-link" href="/admin/users">使用者管理</a></li><li class="nav-item admin-placeholder d-none"><a class="nav-link" href="/admin/system_log">系統日誌</a></li>             
+                </ul>
+            </div>
+
+            <div class="d-flex align-items-center">
+                <div class="dropdown me-3">
+                    <a class="text-secondary position-relative text-decoration-none" href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false" id="notifDropdown">
+                        <i class="bi bi-bell-fill fs-5"></i>
+                        <span class="position-absolute top-0 start-100 translate-middle p-1 bg-danger border rounded-circle d-none" id="notifBadge">
+                            <span class="visually-hidden">New alerts</span>
+                        </span>
+                    </a>
+                    <ul class="dropdown-menu dropdown-menu-end shadow border-0 mt-2 p-0" style="width: 280px; max-height: 350px; overflow-y: auto;" id="notifList">
+                        <li><h6 class="dropdown-header border-bottom py-2 d-flex justify-content-between align-items-center">系統通知 <button class="btn btn-sm btn-link text-decoration-none p-0 text-muted" onclick="clearNotifs()">清除全部</button></h6></li>
+                        <div id="notifItems">
+                            <li class="text-center text-muted small py-3" id="noNotifText">目前沒有新通知</li>
+                        </div>
+                    </ul>
+                </div>
+
+                <div class="dropdown">
+                    <button class="btn btn-light dropdown-toggle d-flex align-items-center border-0 bg-transparent" type="button" data-bs-toggle="dropdown" aria-expanded="false">
+                        <div class="rounded-circle user-avatar-circle text-white d-flex justify-content-center align-items-center me-2 shadow-sm">
+                            <span id="nav-avatar">U</span>
+                        </div>
+                        <span class="d-none d-md-block fw-medium"><span id="nav-name"></span></span>
+                    </button>
+                <ul class="dropdown-menu dropdown-menu-end shadow border-0 mt-2">
+                    <li><span class="dropdown-item-text small">編號: <span id="nav-id"></span></span></li>
+                    <li><span class="dropdown-item-text small">職位: <span id="nav-position"></span></span></li>
+                    <li><hr class="dropdown-divider"></li>
+                    <li>
+                        <a class="dropdown-item d-flex align-items-center disabled" aria-disabled="true" title="功能移植中" href="#">
+                            <i class="bi bi-person-vcard me-2"></i>使用者資訊
+                        </a>
+                    </li>
+                    <li>
+                        <a class="dropdown-item text-danger d-flex align-items-center" href="#" onclick="event.preventDefault();document.getElementById('nav-logout').submit()">
+                            <i class="bi bi-box-arrow-right me-2"></i>登出
+                        </a>
+                    </li>
+                </ul>
+                </div>
+            </div>
+        </div>
+    <form id="nav-logout" action="/logout" method="post" hidden></form></nav><main class="container-fluid px-4 px-lg-5 mx-xl-3" style="margin-top:90px"><div class="card bg-light shadow-sm rounded-3 mb-4"><div class="card-body p-4"><h5 class="fw-bold mb-1">版本比對設定</h5><p class="text-muted small mb-4">請選擇舊版與新版癌登手冊PDF進行頁碼比對</p><form id="compare"><div class="row g-3 align-items-end"><div class="col-md-5"><label class="form-label" for="old_pdf">選擇舊版文件</label><select class="form-select" id="old_pdf" name="old_pdf_id" required><option value="" disabled selected>請選擇檔案...</option></select></div><div class="col-md-5"><label class="form-label" for="new_pdf">選擇新版文件</label><select class="form-select" id="new_pdf" name="new_pdf_id" required><option value="" disabled selected>請選擇檔案...</option></select></div><div class="col-md-2"><button id="submit" class="btn btn-secondary w-100">開始比對</button></div></div></form><div id="status" class="mt-3" role="status" hidden></div></div></div><div class="alert border border-secondary bg-secondary bg-opacity-10 text-secondary-emphasis"><ul class="small mb-0 ps-3"><li>比對作業會需要花費一些時間執行，請耐心等候</li><li>由於 PDF 格式解析的限制，系統自動比對出的頁碼不一定 100% 準確</li></ul></div><div id="result" class="card shadow-sm rounded-3" hidden><div class="card-header bg-white py-3"><h5 class="mb-0 text-secondary">版本比對結果</h5></div><div class="card-body"><p id="summary" class="text-muted small"></p><div class="table-responsive" style="max-height:65vh"><table class="table table-sm"><thead><tr><th>舊版頁碼</th><th>新版頁碼</th><th>相似度</th><th>模式</th></tr></thead><tbody id="rows"></tbody></table></div></div></div><div class="card shadow-sm rounded-3 mb-4"><div class="card-header bg-white border-bottom py-3"><h5 class="mb-0 text-secondary">版本比對紀錄</h5></div><div class="card-body bg-light" id="mapping-history"></div></div></main><script>const form=document.querySelector('#compare'),button=document.querySelector('#submit'),status=document.querySelector('#status'),result=document.querySelector('#result');form.addEventListener('submit',async e=>{e.preventDefault();button.disabled=true;status.hidden=false;status.textContent='正在比對，請稍候…';result.hidden=true;try{const oldId=document.querySelector('#old_pdf').value,newId=document.querySelector('#new_pdf').value;if(oldId===newId)throw new Error('請選擇不同的舊版與新版文件');const r=await fetch('/api/mapping/records',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({old_id:oldId,new_id:newId})});if(!r.ok)throw new Error('比對或儲存紀錄失敗');const response=await r.json(),d=response.report;document.querySelector('#mapping-history').replaceChildren();await loadHistory();document.querySelector('#summary').textContent=`耗時：${(d.elapsed_ms/1000).toFixed(2)} 秒｜頁數：${d.old_total_pages} → ${d.new_total_pages}｜已配對：${d.matched_pages}｜待確認：${d.unmatched_pages.length}`;const body=document.querySelector('#rows');body.replaceChildren(...d.rows.map(x=>{const tr=document.createElement('tr');for(const v of [x.old_page,x.new_page??'待確認',x.similarity==null?'—':Number(x.similarity).toFixed(4),x.mode]){const td=document.createElement('td');td.textContent=v;tr.appendChild(td)}return tr}));status.textContent='比對完成';result.hidden=false}catch(err){status.textContent=err.message}finally{button.disabled=false}});async function loadVersions(){try{const r=await fetch('/api/versions');const values=await r.json();if(!r.ok)throw new Error(values.message||'讀取文件失敗');for(const select of [document.querySelector('#old_pdf'),document.querySelector('#new_pdf')])for(const v of values){const option=document.createElement('option');option.value=v.id;option.textContent=v.file_name+(v.version?' ('+v.version+')':'');select.append(option)}}catch(e){status.hidden=false;status.textContent=e.message}}loadVersions();async function loadHistory(){const box=document.querySelector('#mapping-history');try{const r=await fetch('/api/mapping/history');if(!r.ok)throw Error('無法讀取比對紀錄');const rows=await r.json();if(!rows.length){box.textContent='目前沒有版本比對紀錄';return}for(const item of rows){const card=document.createElement('div');card.className='card doc-card transition-all shadow-sm rounded-3 mb-3';const body=document.createElement('div');body.className='card-body p-3 p-md-4 d-flex flex-column flex-md-row align-items-md-center gap-3';const icon=document.createElement('div');icon.className='bg-primary-subtle rounded-3 p-2 d-flex align-items-center justify-content-center flex-shrink-0';icon.style.cssText='width:50px;height:50px';icon.innerHTML='<i class="bi bi-arrow-left-right fs-3 text-primary-emphasis"></i>';const info=document.createElement('div');info.className='flex-grow-1 overflow-hidden ms-md-2';const title=document.createElement('h6');title.className='fw-bold mb-2 text-dark text-truncate';title.textContent=`${item.old_name} → ${item.new_name}`;const detail=document.createElement('div');detail.className='d-flex flex-wrap align-items-center gap-4 small text-muted';detail.textContent=`比對版本：v${item.old_version} → v${item.new_version}　執行時間：${item.time}　${item.published?'已發布':'未發布'}`;info.append(title,detail);body.append(icon,info);const label=document.createElement('label');label.className='form-check form-switch m-0 d-flex align-items-center gap-2 flex-shrink-0 text-nowrap';const toggle=document.createElement('input');toggle.type='checkbox';toggle.className='form-check-input';toggle.checked=item.published;toggle.disabled=item.status!==1;const text=document.createElement('span');text.className='form-check-label';text.textContent='發布';toggle.onchange=async()=>{toggle.disabled=true;try{const r=await fetch('/api/mapping/history/'+encodeURIComponent(item.id)+'/publish',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({published:toggle.checked})});if(!r.ok)throw Error(r.status===403?'權限不足':'更新發布狀態失敗');detail.textContent=detail.textContent.replace(item.published?'已發布':'未發布',toggle.checked?'已發布':'未發布');item.published=toggle.checked}catch(e){toggle.checked=!toggle.checked;document.querySelector('#status').hidden=false;document.querySelector('#status').textContent=e.message}finally{toggle.disabled=false}};label.append(toggle,text);body.append(label);const download=document.createElement('a');download.className='btn btn-sm btn-outline-success flex-shrink-0 text-nowrap';download.textContent='下載對應表(CSV)';download.href='/api/mapping/history/'+encodeURIComponent(item.id)+'/csv';body.append(download);const remove=document.createElement('button');remove.className='btn btn-sm btn-outline-danger flex-shrink-0 text-nowrap';remove.textContent='刪除';remove.onclick=async()=>{if(!confirm('確定刪除此版本比對紀錄？'))return;const r=await fetch('/api/mapping/history/'+encodeURIComponent(item.id),{method:'DELETE'});if(r.ok)card.remove();else{status.hidden=false;status.textContent=r.status===409?'此紀錄已有筆記轉移紀錄，無法刪除':'刪除失敗或權限不足'}};body.append(remove);card.append(body);box.append(card)}}catch(e){box.textContent=e.message}}loadHistory();</script><footer class="footer fixed-bottom py-2 bg-white border-top shadow-sm"><div class="container text-center"><span class="text-muted small">© 2026 國立臺灣大學醫學院附設醫院雲林分院腫瘤醫學部暨腫瘤中心癌登小組 &amp; 國立虎尾科技大學．人工智慧暨巨量資料實驗室</span></div></footer><script src="/static/vendor/bootstrap/js/bootstrap.bundle.min.js"></script><script src="/static/js/site_nav.js"></script></body></html>
+
+
+
+
+
+
+
+
+
