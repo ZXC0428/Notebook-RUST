@@ -1,7 +1,7 @@
 //! Daily database backup, following Notebook-Flask's `modules/backup.py`
 //! and the same `ENABLE_SCHEDULER` and `DB_BACKUP_PATH` settings.
 
-use std::{env, path::{Path, PathBuf}, time::Duration};
+use std::{env, path::PathBuf, time::Duration};
 
 use crate::database;
 
@@ -13,7 +13,7 @@ fn enabled() -> bool {
 }
 
 fn target() -> PathBuf {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = notebook_rust::paths::root();
     let path = env::var("DB_BACKUP_PATH").ok().filter(|v| !v.trim().is_empty()).unwrap_or_else(|| "backups/NotebookRust.bak".to_owned());
     root.join(path.trim().replace('/', "\\"))
 }

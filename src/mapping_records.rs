@@ -13,7 +13,7 @@ fn with_pdfium<T>(work:impl FnOnce(&Pdfium)->Result<T,String>)->Result<T,String>
     static PDFIUM:Mutex<Option<Pdfium>>=Mutex::new(None);
     let mut shared=PDFIUM.lock().unwrap_or_else(|e|e.into_inner());
     if shared.is_none(){
-        let library=std::env::var_os("NOTEBOOK_RUST_PDFIUM_PATH").map(PathBuf::from).unwrap_or_else(||PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("vendor/pdfium/bin/pdfium.dll"));
+        let library=std::env::var_os("NOTEBOOK_RUST_PDFIUM_PATH").map(PathBuf::from).unwrap_or_else(||notebook_rust::paths::root().join("vendor/pdfium/bin/pdfium.dll"));
         *shared=Some(Pdfium::new(Pdfium::bind_to_library(library).map_err(|e|e.to_string())?));
     }
     work(shared.as_ref().expect("loaded above"))
@@ -35,7 +35,7 @@ pub async fn create(State(state):State<AppState>,headers:HeaderMap,Json(input):J
 
 /// Do a queued comparison. Its record stays unfinished when this fails.
 pub async fn process(id:&str,payload:&serde_json::Value)->Result<(),String>{
-    let directory=PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tasks/docMapResult").join(id);
+    let directory=notebook_rust::paths::root().join("tasks/docMapResult").join(id);
     let result=compare(id,payload,directory.clone()).await;
     // Also when the record was deleted in the meantime.
     if !matches!(result,Ok(true)){let _=tokio::fs::remove_dir_all(&directory).await;}
@@ -46,7 +46,7 @@ async fn compare(id:&str,payload:&serde_json::Value,directory:PathBuf)->Result<b
     let text=|key:&str|payload[key].as_str().map(str::to_owned).ok_or_else(||format!("{key} is missing"));
     let (old_id,new_id)=(text("old_id")?,text("new_id")?);let meta_names=(text("old_name")?,text("new_name")?);
     if !valid(&old_id)||!valid(&new_id){return Err("invalid document".into())}
-    let root=PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tasks/docVersion");
+    let root=notebook_rust::paths::root().join("tasks/docVersion");
     let old=root.join(format!("{old_id}.pdf"));let new=root.join(format!("{new_id}.pdf"));
     let task_id=id.to_owned();let task_dir=directory;let started=std::time::Instant::now();
     tokio::task::spawn_blocking(move||->Result<(),String>{

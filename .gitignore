@@ -15,3 +15,9 @@
 /target/
 *.log
 /backup-*/
+
+# 安裝包、安裝後的 IIS 設定與舊版
+/dist/
+/deploy/iis-site/
+/previous/
+/logs/

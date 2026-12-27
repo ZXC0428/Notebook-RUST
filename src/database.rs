@@ -18,8 +18,9 @@ pub async fn connect_test_database() -> Result<SqlClient, String> {
         || addr.starts_with("127.0.0.1:")
         || addr.starts_with("[::1]:")
         || addr.starts_with(".:" );
-    if !local {
-        return Err("Rust test service only allows a local SQL Server".to_owned());
+    // Another computer must be chosen on purpose, not by a mistyped address.
+    if !local && !crate::setting_on("NOTEBOOK_RUST_ALLOW_REMOTE_DATABASE") {
+        return Err("SQL Server is on another computer; set NOTEBOOK_RUST_ALLOW_REMOTE_DATABASE=true to allow it".to_owned());
     }
     let socket_addr = addr
         .to_socket_addrs()
@@ -46,7 +47,7 @@ pub async fn connect_test_database() -> Result<SqlClient, String> {
         .and_then(|row| row.get::<&str, _>("database_name"))
         .ok_or_else(|| "SQL Server did not return a database name".to_owned())?;
     if !is_allowed(database) {
-        return Err("Rust test service is restricted to NotebookRust".to_owned());
+        return Err("Notebook-RUST only uses a database named NotebookRust".to_owned());
     }
     Ok(client)
 }

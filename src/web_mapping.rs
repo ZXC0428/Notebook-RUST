@@ -107,7 +107,7 @@ fn run_transfer(task_dir:&PathBuf,old_path:&PathBuf,new_path:&PathBuf,notes_path
     let worker=std::env::current_exe().map_err(|e|e.to_string())?.with_file_name(if cfg!(windows){"web_transfer_worker.exe"}else{"web_transfer_worker"});
     if !worker.is_file(){return Err(format!("Rust 轉移工作程式不存在：{}；請先執行 cargo build --bins",worker.display()))}
     let pdfium_path=std::env::var_os("NOTEBOOK_RUST_PDFIUM_PATH").map(PathBuf::from)
-        .unwrap_or_else(||PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("vendor/pdfium/bin/pdfium.dll"));
+        .unwrap_or_else(||notebook_rust::paths::root().join("vendor/pdfium/bin/pdfium.dll"));
     let child=std::process::Command::new(worker).args([new_path.as_os_str(),notes_path.as_os_str(),mapping_path.as_os_str(),output_path.as_os_str(),pdfium_path.as_os_str()]).output().map_err(|e|format!("啟動 Rust PDF 工作程式失敗：{e}"))?;
     if !child.status.success(){let stderr=String::from_utf8_lossy(&child.stderr);return Err(format!("Rust PDF 工作程式失敗：{}",stderr.trim()))}
     let numbers=String::from_utf8_lossy(&child.stdout);let mut parts=numbers.split_whitespace();

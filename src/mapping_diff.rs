@@ -11,7 +11,7 @@ use axum::{
 };
 use layout::escape;
 use notebook_rust::diff::{self, Change, Report, SCHEMA_VERSION};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 const PAGE: &str = include_str!("../templates/pages/mapping_diff.html");
 const FAILED: &str = r#"<div class="alert alert-warning">目前沒有可用的網頁差異報告。原本的對應表不受影響。</div>"#;
@@ -55,7 +55,7 @@ impl Files {
     }
 }
 
-fn tasks() -> PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).join("tasks") }
+fn tasks() -> PathBuf { notebook_rust::paths::root().join("tasks") }
 fn version_pdf(id: &str) -> PathBuf { tasks().join("docVersion").join(format!("{id}.pdf")) }
 
 fn valid(id: &str) -> bool {

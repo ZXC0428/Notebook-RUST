@@ -11,7 +11,7 @@ fn user(state:&AppState,headers:&HeaderMap)->Option<Uuid>{
     auth::session_user_id(cookie,secret,now)
 }
 fn err(status:StatusCode,message:impl ToString)->Response{(status,Json(serde_json::json!({"success":false,"message":message.to_string()}))).into_response()}
-fn folder()->std::path::PathBuf{std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tasks").join("docVersion")}
+fn folder()->std::path::PathBuf{notebook_rust::paths::root().join("tasks").join("docVersion")}
 pub fn routes()->Router<AppState>{Router::new().route("/api/versions",get(list).post(upload).layer(DefaultBodyLimit::max(257*1024*1024))).route("/api/versions/{id}",get(download).patch(edit).delete(delete))}
 async fn list(State(state):State<AppState>,headers:HeaderMap)->Response{
     if user(&state,&headers).is_none(){return err(StatusCode::UNAUTHORIZED,"請先登入")}

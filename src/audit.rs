@@ -9,7 +9,7 @@ use axum::{
     response::Response,
 };
 use serde_json::{json, Value};
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use uuid::Uuid;
 
 use crate::{database, layout, AppState};
@@ -98,9 +98,21 @@ fn is_small_json(headers: &HeaderMap) -> bool {
         && text(header::CONTENT_LENGTH).and_then(|v| v.parse::<usize>().ok()).is_some_and(|n| n <= MAX_JSON_BYTES)
 }
 
+/// Behind IIS every connection comes from this computer; IIS adds the real
+/// address as the last X-Forwarded-For entry. Earlier entries are the user's own claim.
+fn client_address(peer: IpAddr, forwarded: Option<&str>, trust_proxy: bool) -> IpAddr {
+    if !trust_proxy || !peer.is_loopback() { return peer; }
+    let last = forwarded.and_then(|v| v.rsplit(',').next()).map(str::trim).unwrap_or("");
+    last.parse::<IpAddr>().ok()
+        .or_else(|| last.parse::<SocketAddr>().ok().map(|a| a.ip()))
+        .or_else(|| last.trim_matches(['[', ']']).parse().ok())
+        .unwrap_or(peer)
+}
+
 /// Records changes, downloads and errors of signed-in users.
 pub async fn record(State(state): State<AppState>, request: Request, next: Next) -> Response {
-    let address = request.extensions().get::<ConnectInfo<SocketAddr>>().map(|info| info.0.ip().to_string());
+    let forwarded = request.headers().get_all("x-forwarded-for").iter().next_back().and_then(|v| v.to_str().ok());
+    let address = request.extensions().get::<ConnectInfo<SocketAddr>>().map(|info| client_address(info.0.ip(), forwarded, crate::setting_on("NOTEBOOK_RUST_TRUST_PROXY")).to_string());
     REMOTE_ADDR.scope(address, async move {
         let actor = layout::session_id(&state, request.headers());
         let path = request.uri().path().to_owned();
@@ -154,6 +166,18 @@ mod tests {
     fn masks_only_the_named_fields() {
         let input = json!({"password": "x", "Code": "123456", "password_changed": true, "list": [{"token": "t", "name": "n"}]});
         assert_eq!(sanitize(input), json!({"password": "***", "Code": "***", "password_changed": true, "list": [{"token": "***", "name": "n"}]}));
+    }
+
+    #[test]
+    fn the_logged_address_comes_from_iis_only() {
+        let (local, other) = ("127.0.0.1".parse().unwrap(), "10.1.1.9".parse().unwrap());
+        let seen = |peer, header, trust| client_address(peer, header, trust).to_string();
+        assert_eq!(seen(local, Some("1.1.1.1, 10.2.3.4:51234"), true), "10.2.3.4");
+        assert_eq!(seen(local, Some("[2001:db8::5]:443"), true), "2001:db8::5");
+        assert_eq!(seen(local, Some("10.2.3.4"), false), "127.0.0.1");
+        assert_eq!(seen(other, Some("10.2.3.4"), true), "10.1.1.9");
+        assert_eq!(seen(local, Some("nonsense"), true), "127.0.0.1");
+        assert_eq!(seen(local, None, true), "127.0.0.1");
     }
 
     #[test]

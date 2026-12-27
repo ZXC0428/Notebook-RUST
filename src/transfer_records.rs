@@ -23,7 +23,7 @@ async fn run(State(state):State<AppState>,headers:HeaderMap,mut form:Multipart)-
     (axum::Extension(crate::audit::Files(filename)),axum::Json(serde_json::json!({"id":id}))).into_response()
 }
 
-fn folder(id:&str)->PathBuf{PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tasks/note").join(id)}
+fn folder(id:&str)->PathBuf{notebook_rust::paths::root().join("tasks/note").join(id)}
 
 /// Do a queued transfer. The uploaded PDF stays next to the result.
 pub async fn process(id:&str,payload:&serde_json::Value)->Result<(),String>{
@@ -36,7 +36,7 @@ pub async fn process(id:&str,payload:&serde_json::Value)->Result<(),String>{
 async fn transfer(id:&str,payload:&serde_json::Value)->Result<bool,String>{
     let text=|key:&str|payload[key].as_str().map(str::to_owned).ok_or_else(||format!("{key} is missing"));
     let (mapping,new_id,filename)=(text("mapping_id")?,text("new_id")?,text("file_name")?);
-    let root=PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tasks");let map_dir=root.join("docMapResult").join(&mapping);
+    let root=notebook_rust::paths::root().join("tasks");let map_dir=root.join("docMapResult").join(&mapping);
     let template=map_dir.join(format!("{mapping}_template.pdf"));let new=if template.exists(){template}else{root.join("docVersion").join(format!("{new_id}.pdf"))};
     let meta=map_dir.join(format!("{mapping}.json"));let meta=if meta.exists(){meta.into_os_string()}else{std::ffi::OsString::from("-")};
     let dir=folder(id);let source=dir.join("source.pdf");let csv=dir.join("mapping.csv");

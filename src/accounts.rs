@@ -231,7 +231,7 @@ async fn delete(db: &mut SqlClient, input: &ManageUser, actor: Uuid) -> Outcome 
         &[&id],
     ).await.map_err(failed)?.into_first_result().await.map_err(failed)?;
     if rows.first().and_then(|r| r.get::<i32, _>("Removed")).unwrap_or(0) == 0 { return refuse(StatusCode::NOT_FOUND, "找不到使用者"); }
-    let tasks = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tasks");
+    let tasks = notebook_rust::paths::root().join("tasks");
     for row in &rows {
         // Files are named after the document's UUID; anything else is left alone.
         let Some(doc) = row.get::<&str, _>("DocID").filter(|d| Uuid::parse_str(d).is_ok()) else { continue };

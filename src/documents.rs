@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 fn user(state:&AppState,headers:&HeaderMap)->Option<Uuid>{let secret=state.session_key.as_deref()?;let cookie=headers.get(header::COOKIE)?.to_str().ok()?;let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();auth::session_user_id(cookie,secret,now)}
 fn error(status:StatusCode,msg:&str)->Response{(status,Json(serde_json::json!({"success":false,"message":msg}))).into_response()}
-fn folder()->std::path::PathBuf{std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tasks/uploads")}
+fn folder()->std::path::PathBuf{notebook_rust::paths::root().join("tasks/uploads")}
 pub fn routes()->Router<AppState>{Router::new().route("/api/documents",post(upload).layer(DefaultBodyLimit::max(257*1024*1024))).route("/api/documents/{id}",axum::routing::get(download).delete(delete)).route("/api/documents/{id}/toc",axum::routing::get(analyze_toc)).route("/api/documents/{id}/insert-page",post(insert_page).layer(DefaultBodyLimit::max(64*1024*1024))).route("/api/documents/{id}/delete-page",post(delete_page).layer(DefaultBodyLimit::max(64*1024*1024))).route("/api/documents/{id}/export",post(export).layer(DefaultBodyLimit::max(64*1024*1024))).route("/api/documents/{id}/notes",axum::routing::get(get_notes).put(save_notes).layer(DefaultBodyLimit::max(64*1024*1024)))}
 async fn owned(id:&str,uid:Uuid)->Result<bool,String>{let mut db=database::connect_test_database().await?;let rows=db.query("SELECT DocID FROM dbo.Documents WHERE DocID=@P1 AND User_ID=@P2",&[&id,&uid]).await.map_err(|e|e.to_string())?.into_first_result().await.map_err(|e|e.to_string())?;Ok(!rows.is_empty())}
 async fn analyze_toc(State(state):State<AppState>,headers:HeaderMap,Path(id):Path<String>)->Response{

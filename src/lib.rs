@@ -125,6 +125,7 @@ mod tests {
 }
 
 pub mod password;
+pub mod paths;
 
 pub mod mapping;
 

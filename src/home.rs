@@ -35,7 +35,7 @@ async fn home_data(state: AppState, headers: HeaderMap, limit: i32) -> Response 
             let result = task_queue::note_result(r.get("TaskStatus"), r.get("ResultName").unwrap_or("")).to_owned();
             let elapsed = r.get::<i64,_>("ElapsedMs").unwrap_or(0);
             let elapsed = if elapsed > 0 { elapsed } else {
-                let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tasks/note").join(&id);
+                let dir = notebook_rust::paths::root().join("tasks/note").join(&id);
                 let source_path = dir.join("source.pdf");
                 let source_path = if source_path.is_file() { source_path } else {
                     std::fs::read_dir(&dir).ok().and_then(|entries| entries.filter_map(Result::ok).map(|e| e.path()).find(|p| p.is_file() && p.file_name().and_then(|n| n.to_str()) != Some("mapping.csv") && p.file_name().and_then(|n| n.to_str()).map(|n| n != result && !n.starts_with("Move_")).unwrap_or(false))).unwrap_or(source_path)
@@ -79,7 +79,7 @@ async fn transfer_file(record: &str, uid: uuid::Uuid) -> Result<Option<(String, 
     let Some(row) = rows.first() else { return Ok(None) };
     let result = row.get::<&str, _>("ResultName").unwrap_or("");
     if !result.to_ascii_lowercase().ends_with(".pdf") || result.contains(['/', '\\']) || result == ".pdf" { return Ok(None) }
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tasks/note").join(record).join(result);
+    let path = notebook_rust::paths::root().join("tasks/note").join(record).join(result);
     Ok(Some((row.get::<&str, _>("SourceFileName").unwrap_or("").to_owned(), path)))
 }
 
@@ -144,7 +144,7 @@ pub async fn delete_transfer(State(state): State<AppState>, headers: HeaderMap, 
     match result {
         Ok(0) => StatusCode::NOT_FOUND.into_response(),
         Ok(_) => {
-            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tasks/note").join(&record);
+            let path = notebook_rust::paths::root().join("tasks/note").join(&record);
             let _ = tokio::fs::remove_dir_all(path).await;
             Json(serde_json::json!({"success":true})).into_response()
         }
@@ -166,7 +166,7 @@ pub async fn mapping_history(State(state): State<AppState>, headers: HeaderMap) 
         Ok::<_,String>(rows.into_iter().map(|r| {
             let id=r.get::<&str,_>("RecordID").unwrap_or("").to_owned();
             let elapsed=r.get::<i64,_>("ElapsedMs").unwrap_or(0);
-            let elapsed=if elapsed>0{elapsed}else{let dir=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tasks/docMapResult").join(&id);let start=std::fs::metadata(&dir).and_then(|m|m.created());let end=std::fs::metadata(dir.join(format!("{id}_template.pdf"))).and_then(|m|m.modified());match(start,end){(Ok(a),Ok(b))=>b.duration_since(a).ok().map(|d|d.as_millis() as i64).unwrap_or(0),_=>0}};
+            let elapsed=if elapsed>0{elapsed}else{let dir=notebook_rust::paths::root().join("tasks/docMapResult").join(&id);let start=std::fs::metadata(&dir).and_then(|m|m.created());let end=std::fs::metadata(dir.join(format!("{id}_template.pdf"))).and_then(|m|m.modified());match(start,end){(Ok(a),Ok(b))=>b.duration_since(a).ok().map(|d|d.as_millis() as i64).unwrap_or(0),_=>0}};
             serde_json::json!({"id":id,"old_id":r.get::<&str,_>("OldDocID").unwrap_or(""),"new_id":r.get::<&str,_>("NewDocID").unwrap_or(""),"status":r.get::<i32,_>("Status").unwrap_or(0),"state":task_queue::mapping_state(r.get("TaskStatus"),r.get::<i32,_>("Status")==Some(1)),"started_at":r.get::<&str,_>("Started"),"finished_at":r.get::<&str,_>("Finished"),"published":r.get::<bool,_>("IsPublish").unwrap_or(false),"time":r.get::<&str,_>("Created").unwrap_or(""),"elapsed_ms":elapsed,"old_name":r.get::<&str,_>("OldName").unwrap_or(""),"old_version":r.get::<&str,_>("OldVersion").unwrap_or(""),"new_name":r.get::<&str,_>("NewName").unwrap_or(""),"new_version":r.get::<&str,_>("NewVersion").unwrap_or(""),"creator":r.get::<&str,_>("Creator").unwrap_or("")})
         }).collect::<Vec<_>>())
     }.await;
@@ -199,7 +199,7 @@ pub async fn delete_mapping(State(state):State<AppState>,headers:HeaderMap,axum:
         Ok(Some(Some(ids)))
     }.await;
     match result{Ok(None)=>StatusCode::FORBIDDEN.into_response(),Ok(Some(None))=>StatusCode::NOT_FOUND.into_response(),Ok(Some(Some(ids)))=>{
-        let root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tasks");
+        let root=notebook_rust::paths::root().join("tasks");
         for id in ids { if let Some(s)=id.strip_prefix("note") { if matches!(s.len(),8|32)&&s.bytes().all(|b|b.is_ascii_hexdigit()){if let Err(e)=tokio::fs::remove_dir_all(root.join("note").join(&id)).await {if e.kind()!=std::io::ErrorKind::NotFound {eprintln!("transfer cleanup {id}: {e}");}}} } }
         if let Err(e)=tokio::fs::remove_dir_all(root.join("docMapResult").join(&record)).await {if e.kind()!=std::io::ErrorKind::NotFound {eprintln!("mapping cleanup {record}: {e}");}}
         Json(serde_json::json!({"success":true})).into_response()
@@ -212,6 +212,6 @@ pub async fn download_mapping(State(state):State<AppState>,headers:HeaderMap,axu
     if !matches!(suffix.len(),8|32)||!suffix.bytes().all(|b|b.is_ascii_hexdigit()){return StatusCode::NOT_FOUND.into_response()}
     let exists=async{let mut db=database::connect_test_database().await?;let rows=db.query("SELECT RecordID FROM dbo.MappingRecord WHERE RecordID=@P1",&[&record]).await.map_err(|e|e.to_string())?.into_first_result().await.map_err(|e|e.to_string())?;Ok::<_,String>(!rows.is_empty())}.await;
     match exists{Ok(true)=>{},Ok(false)=>return StatusCode::NOT_FOUND.into_response(),Err(_)=>return StatusCode::SERVICE_UNAVAILABLE.into_response()}
-    let path=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tasks/docMapResult").join(&record).join(format!("{record}.csv"));
+    let path=notebook_rust::paths::root().join("tasks/docMapResult").join(&record).join(format!("{record}.csv"));
     match tokio::fs::read(path).await{Ok(bytes)=>([(header::CONTENT_TYPE,"text/csv; charset=utf-8".to_owned()),(header::CONTENT_DISPOSITION,format!("attachment; filename={record}.csv"))],bytes).into_response(),Err(_)=>StatusCode::NOT_FOUND.into_response()}
 }

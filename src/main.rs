@@ -12,6 +12,7 @@ use tokio::net::TcpListener;
 mod auth;
 mod audit;
 mod backup;
+mod setup;
 mod database;
 mod web_mapping;
 mod versions;
@@ -151,7 +152,7 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Response {
         audit::write("auth_logout", Some(uid), serde_json::json!({})).await;
     }
     let mut response = Redirect::to("/login").into_response();
-    response.headers_mut().insert(header::SET_COOKIE, HeaderValue::from_static("nb_rust_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"));
+    response.headers_mut().insert(header::SET_COOKIE, HeaderValue::from_static(if auth::cookie_secure() { "nb_rust_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure" } else { "nb_rust_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0" }));
     response
 }
 
@@ -206,7 +207,7 @@ async fn static_file(AxumPath(path): AxumPath<String>) -> Response {
         _ => false,
     };
     if !public_asset { return StatusCode::NOT_FOUND.into_response(); }
-    let root=Path::new(env!("CARGO_MANIFEST_DIR")).join("static");
+    let root=notebook_rust::paths::root().join("static");
     let file=root.join(&path);
     let bytes=match tokio::fs::read(file).await {Ok(bytes)=>bytes,Err(_)=>return StatusCode::NOT_FOUND.into_response()};
     let mime=match Path::new(&path).extension().and_then(|v|v.to_str()).unwrap_or("").to_ascii_lowercase().as_str(){
@@ -229,9 +230,14 @@ fn quote_spaced_values(text: &str) -> String {
     }).collect::<Vec<_>>().join("\n")
 }
 
+/// A yes/no setting in .env; off unless it is there.
+fn setting_on(name: &str) -> bool {
+    env::var(name).is_ok_and(|v| matches!(v.trim().to_lowercase().as_str(), "1" | "true" | "yes" | "on"))
+}
+
 fn load_env() {
-    let path = [std::path::PathBuf::from(".env"), std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".env")].into_iter().find(|p| p.is_file());
-    let Some(path) = path else { return };
+    let path = notebook_rust::paths::root().join(".env");
+    if !path.is_file() { return; }
     match std::fs::read_to_string(&path) {
         // The error itself is not printed because it quotes the line, which may hold a password.
         Ok(text) => if dotenvy::from_read(quote_spaced_values(&text).as_bytes()).is_err() {
@@ -245,6 +251,7 @@ fn load_env() {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     load_env();
     if env::args().nth(1).as_deref() == Some("--backup-now") { std::process::exit(if backup::run_and_report().await { 0 } else { 1 }); }
+    if env::args().nth(1).as_deref() == Some("--init-database") { std::process::exit(setup::run(&env::args().nth(2).unwrap_or_else(|| "admin".to_owned())).await); }
     println!("{}", if email::Settings::from_env().can_send() { "E-mail: ready" } else { "E-mail: not configured (GMAIL_* in .env)" });
     let host = env::var("NOTEBOOK_RUST_HOST").unwrap_or_else(|_| "127.0.0.1".to_owned());
     let port = env::var("NOTEBOOK_RUST_PORT").ok().and_then(|s| s.parse::<u16>().ok()).unwrap_or(50003);

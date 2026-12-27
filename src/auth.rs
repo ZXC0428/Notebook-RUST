@@ -28,13 +28,16 @@ pub async fn authenticate(username: &str, password: &str) -> Result<Login, Strin
     Ok(Login::Success(id))
 }
 
+/// Set when users reach the site over HTTPS, so the login cookie is never sent over plain HTTP.
+pub fn cookie_secure() -> bool { crate::setting_on("NOTEBOOK_RUST_COOKIE_SECURE") }
+
 pub fn make_session_cookie(user_id: Uuid, secret: &str, now: u64) -> Option<String> {
     let expires = now.checked_add(12 * 60 * 60)?;
     let payload = format!("{user_id}.{expires}");
     let mut mac = HmacSha256::new_from_slice(secret.as_bytes()).ok()?;
     mac.update(payload.as_bytes());
     let signature = encode_hex(&mac.finalize().into_bytes());
-    Some(format!("nb_rust_session={payload}.{signature}; Path=/; HttpOnly; SameSite=Lax; Max-Age=43200"))
+    Some(format!("nb_rust_session={payload}.{signature}; Path=/; HttpOnly; SameSite=Lax; Max-Age=43200{}", if cookie_secure() { "; Secure" } else { "" }))
 }
 
 pub fn session_user_id(cookie_header: &str, secret: &str, now: u64) -> Option<Uuid> {
