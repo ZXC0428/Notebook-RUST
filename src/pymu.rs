@@ -170,6 +170,11 @@ pub struct Span { pub bbox: R, pub text: String }
 #[derive(Clone, Debug)]
 pub struct RawChar { pub bbox: R, pub c: char }
 
+/// One line of `get_text("rawdict")`.
+pub struct RawLine { pub bbox: R, pub chars: Vec<FontChar> }
+/// A character of a [`RawLine`]; `font` has no subset prefix.
+pub struct FontChar { pub bbox: R, pub c: char, pub font: std::rc::Rc<str> }
+
 fn print_text(p: &SPage) -> String {
     let mut out = String::new();
     for block in p.blocks.iter().filter(|b| b.text) {
@@ -243,14 +248,17 @@ fn sort_words(mut words: Vec<Word>) -> Vec<Word> {
     out
 }
 
-/// `JM_make_textpage_dict` → spans (text or chars) of every kept line.
-fn dict_spans(p: &SPage, mut on_span: impl FnMut(R, &[&SChar])) {
+/// `JM_make_textpage_dict` → spans (text or chars) of every kept line, with
+/// the line's number.
+fn dict_spans(p: &SPage, mut on_span: impl FnMut(usize, R, &[&SChar])) {
     let tp = p.mediabox;
+    let mut number = 0;
     for block in &p.blocks {
         if fz_intersect_empty(&tp, &block.bbox) { continue; }
         if !block.text { continue; }
         for line in &block.lines {
             if fz_intersect_empty(&tp, &line.bbox) { continue; }
+            number += 1;
             let mut current: Vec<&SChar> = Vec::new();
             let mut style: Option<(f32, i32, u16, u32, &str, u16)> = None;
             let mut span_rect: [f32; 4] = [0.0; 4];
@@ -259,7 +267,7 @@ fn dict_spans(p: &SPage, mut on_span: impl FnMut(R, &[&SChar])) {
                 let s = (ch.size, ch.font_flags, ch.flags & !TEXT_SYNTHETIC, ch.argb, &*ch.font, ch.bidi);
                 if style != Some(s) {
                     if style.is_some() {
-                        on_span(R::from_f32(span_rect), &current);
+                        on_span(number, R::from_f32(span_rect), &current);
                         current.clear();
                     }
                     style = Some(s);
@@ -269,7 +277,7 @@ fn dict_spans(p: &SPage, mut on_span: impl FnMut(R, &[&SChar])) {
                 current.push(ch);
             }
             if style.is_some() {
-                if !fz_empty(&span_rect) { on_span(R::from_f32(span_rect), &current); }
+                if !fz_empty(&span_rect) { on_span(number, R::from_f32(span_rect), &current); }
             }
         }
     }
@@ -396,6 +404,10 @@ impl mupdf::FontLoader for CjkFonts {
     fn load_cjk_font(&self, _name: &str, _ordering: mupdf::CjkFontOrdering, _serif: bool) -> Option<mupdf::Font> {
         mupdf::Font::from_bytes("Droid Sans Fallback Regular", DROID).ok()
     }
+    /// Chinese in text annotations; without this it is read as NUL characters.
+    fn load_fallback_font(&self, _script: u32, _language: u32, _hints: mupdf::FontHints) -> Option<mupdf::Font> {
+        mupdf::Font::from_bytes("Droid Sans Fallback Regular", DROID).ok()
+    }
 }
 
 /// Install the CJK fallback font (idempotent).
@@ -496,7 +508,7 @@ impl PyDoc {
     pub fn spans(&self, i: usize) -> &[Span] {
         self.pages[i].spans.get_or_init(|| {
             let mut out = Vec::new();
-            dict_spans(self.dict_page(i), |bbox, chars| out.push(Span { bbox, text: chars.iter().map(|c| chr(c.c)).collect() }));
+            dict_spans(self.dict_page(i), |_, bbox, chars| out.push(Span { bbox, text: chars.iter().map(|c| chr(c.c)).collect() }));
             out
         })
     }
@@ -505,9 +517,32 @@ impl PyDoc {
     pub fn raw_chars(&self, i: usize) -> &[RawChar] {
         self.pages[i].chars.get_or_init(|| {
             let mut out = Vec::new();
-            dict_spans(self.dict_page(i), |_, chars| out.extend(chars.iter().map(|c| RawChar { bbox: R::from_f32(c.bbox), c: chr(c.c) })));
+            dict_spans(self.dict_page(i), |_, _, chars| out.extend(chars.iter().map(|c| RawChar { bbox: R::from_f32(c.bbox), c: chr(c.c) })));
             out
         })
+    }
+
+    /// Lines of `page.get_text("rawdict")`, in order.
+    pub fn raw_lines(&self, i: usize) -> Vec<RawLine> {
+        let mut out: Vec<RawLine> = Vec::new();
+        let mut last = 0;
+        dict_spans(self.dict_page(i), |number, bbox, chars| {
+            if number != last { out.push(RawLine { bbox, chars: Vec::new() }); last = number; }
+            let line = out.last_mut().unwrap();
+            line.bbox = line.bbox.or(&bbox);
+            line.chars.extend(chars.iter().map(|c| FontChar { bbox: R::from_f32(c.bbox), c: chr(c.c), font: c.font.clone() }));
+        });
+        out
+    }
+
+    /// `page.get_drawings()`.
+    pub fn drawings(&self, i: usize) -> Vec<mupdf::drawing::Drawing> { self.page(i).drawings().unwrap_or_default() }
+
+    /// Whether `page.get_textbox(area)` is more than white space.
+    pub fn has_text_in(&self, i: usize, area: &R) -> bool {
+        let area = [area.x0 as f32, area.y0 as f32, area.x1 as f32, area.y1 as f32];
+        self.text_page(i).blocks.iter().filter(|b| b.text).flat_map(|b| &b.lines).flat_map(|l| &l.chars)
+            .any(|c| !(9..=13).contains(&c.c) && c.c != 32 && fz_overlap(&area, &c.bbox))
     }
 
     /// `page.search_for(needle)`.

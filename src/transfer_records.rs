@@ -1,6 +1,7 @@
-use axum::{extract::{DefaultBodyLimit,Multipart,State},http::{header,HeaderMap,HeaderValue,StatusCode},response::{IntoResponse,Response},routing::post,Router};
+use axum::{extract::{DefaultBodyLimit,Multipart,State},http::{header,HeaderMap,StatusCode},response::{IntoResponse,Response},routing::post,Router};
+use std::path::PathBuf;
 use uuid::Uuid;
-use crate::{auth,database,AppState};
+use crate::{auth,database,task_queue,AppState};
 fn err(status:StatusCode,message:&str)->Response{(status,axum::Json(serde_json::json!({"message":message}))).into_response()}
 pub fn routes()->Router<AppState>{Router::new().route("/api/transfers/run",post(run).layer(DefaultBodyLimit::max(257*1024*1024)))}
 async fn run(State(state):State<AppState>,headers:HeaderMap,mut form:Multipart)->Response{
@@ -13,19 +14,43 @@ async fn run(State(state):State<AppState>,headers:HeaderMap,mut form:Multipart)-
     let version=async{let mut db=database::connect_test_database().await?;let rows=db.query("SELECT NewDocID FROM dbo.MappingRecord WHERE RecordID=@P1 AND IsPublish=1 AND Status=1",&[&mapping]).await.map_err(|e|e.to_string())?.into_first_result().await.map_err(|e|e.to_string())?;Ok::<_,String>(rows.first().and_then(|r|r.get::<&str,_>(0)).map(str::to_owned))}.await;
     let new_id=match version{Ok(Some(id))=>id,Ok(None)=>return err(StatusCode::NOT_FOUND,"找不到已發布的比對紀錄"),Err(_)=>return err(StatusCode::SERVICE_UNAVAILABLE,"資料庫無法使用")};
     if !new_id.starts_with("doc")||!matches!(new_id.len(),11|35)||!new_id[3..].bytes().all(|b|b.is_ascii_hexdigit()){return err(StatusCode::BAD_REQUEST,"版本資料無效")}
-    let root=std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tasks");let map_dir=root.join("docMapResult").join(&mapping);let reference=map_dir.join(format!("{mapping}.csv"));let template=map_dir.join(format!("{mapping}_template.pdf"));let new=if template.exists(){template}else{root.join("docVersion").join(format!("{new_id}.pdf"))};let meta=map_dir.join(format!("{mapping}.json"));let meta=if meta.exists(){meta.into_os_string()}else{std::ffi::OsString::from("-")};
-    let id=format!("note{}",Uuid::new_v4().simple());let dir=root.join("note").join(&id);let result_name=format!("Move_{filename}");
-    if tokio::fs::create_dir_all(&dir).await.is_err(){return err(StatusCode::INTERNAL_SERVER_ERROR,"無法建立轉移工作")}
-    let source=dir.join("source.pdf");let target=dir.join(&result_name);let csv=dir.join("mapping.csv");
-    if tokio::fs::write(&source,pdf).await.is_err()||tokio::fs::copy(reference,&csv).await.is_err(){let _=tokio::fs::remove_dir_all(&dir).await;return err(StatusCode::NOT_FOUND,"找不到比對檔案")}
-    let out=target.clone();let worker=match std::env::current_exe(){Ok(p)=>p.with_file_name(if cfg!(windows){"web_transfer_worker.exe"}else{"web_transfer_worker"}),Err(_)=>return err(StatusCode::INTERNAL_SERVER_ERROR,"無法啟動工作程式")};
+    let id=format!("note{}",Uuid::new_v4().simple());let dir=folder(&id);
+    if tokio::fs::create_dir_all(&dir).await.is_err()||tokio::fs::write(dir.join("source.pdf"),pdf).await.is_err(){let _=tokio::fs::remove_dir_all(&dir).await;return err(StatusCode::INTERNAL_SERVER_ERROR,"無法儲存上傳的 PDF")}
+    let payload=serde_json::json!({"mapping_id":mapping,"new_id":new_id,"file_name":filename}).to_string();
+    let result=async{let mut db=database::connect_test_database().await?;db.execute("SET XACT_ABORT ON; BEGIN TRANSACTION; INSERT INTO dbo.NoteTransferHistory (TransferID,UserID,MappingID,SourceFileName,ResultName) VALUES (@P1,@P2,@P3,@P4,'QUEUED'); INSERT INTO dbo.BackgroundTasks (TaskID,TaskType,UserID,Status,PayloadJson) VALUES (@P1,'migration',@P2,'QUEUED',@P5); COMMIT TRANSACTION",&[&id,&uid,&mapping,&filename,&payload]).await.map_err(|e|e.to_string())?;Ok::<_,String>(())}.await;
+    if let Err(e)=result{eprintln!("transfer insert: {e}");let _=tokio::fs::remove_dir_all(&dir).await;return err(StatusCode::SERVICE_UNAVAILABLE,"無法儲存轉移紀錄")}
+    task_queue::wake();
+    (axum::Extension(crate::audit::Files(filename)),axum::Json(serde_json::json!({"id":id}))).into_response()
+}
+
+fn folder(id:&str)->PathBuf{PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tasks/note").join(id)}
+
+/// Do a queued transfer. The uploaded PDF stays next to the result.
+pub async fn process(id:&str,payload:&serde_json::Value)->Result<(),String>{
+    let result=transfer(id,payload).await;
+    // The record was deleted in the meantime.
+    if matches!(result,Ok(false)){let _=tokio::fs::remove_dir_all(folder(id)).await;}
+    result.map(|_|())
+}
+
+async fn transfer(id:&str,payload:&serde_json::Value)->Result<bool,String>{
+    let text=|key:&str|payload[key].as_str().map(str::to_owned).ok_or_else(||format!("{key} is missing"));
+    let (mapping,new_id,filename)=(text("mapping_id")?,text("new_id")?,text("file_name")?);
+    let root=PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tasks");let map_dir=root.join("docMapResult").join(&mapping);
+    let template=map_dir.join(format!("{mapping}_template.pdf"));let new=if template.exists(){template}else{root.join("docVersion").join(format!("{new_id}.pdf"))};
+    let meta=map_dir.join(format!("{mapping}.json"));let meta=if meta.exists(){meta.into_os_string()}else{std::ffi::OsString::from("-")};
+    let dir=folder(id);let source=dir.join("source.pdf");let csv=dir.join("mapping.csv");
+    let result_name=format!("Move_{filename}");let target=dir.join(&result_name);
+    tokio::fs::copy(map_dir.join(format!("{mapping}.csv")),&csv).await.map_err(|e|format!("mapping file: {e}"))?;
+    // Left behind when the server was closed during an earlier attempt.
+    let _=tokio::fs::remove_file(&target).await;
+    let worker=std::env::current_exe().map_err(|e|e.to_string())?.with_file_name(if cfg!(windows){"web_transfer_worker.exe"}else{"web_transfer_worker"});
     let started=std::time::Instant::now();
-    let task=tokio::task::spawn_blocking(move||std::process::Command::new(worker).args([new.as_os_str(),source.as_os_str(),csv.as_os_str(),meta.as_os_str(),out.as_os_str()]).output()).await;
-    let output=match task{Ok(Ok(x)) if x.status.success()=>x,_=>{let _=tokio::fs::remove_dir_all(&dir).await;return err(StatusCode::UNPROCESSABLE_ENTITY,"筆記轉移失敗")}};
-    let text=String::from_utf8_lossy(&output.stdout);let mut numbers=text.split_whitespace();let copied=numbers.next().unwrap_or("0").to_owned();let relocated=numbers.next().unwrap_or("0").to_owned();let elapsed_ms=started.elapsed().as_millis() as i64;
-    let result=async{let mut db=database::connect_test_database().await?;db.simple_query("IF COL_LENGTH('dbo.NoteTransferHistory','RustElapsedMs') IS NULL ALTER TABLE dbo.NoteTransferHistory ADD RustElapsedMs bigint NULL").await.map_err(|e|e.to_string())?;db.execute("INSERT INTO dbo.NoteTransferHistory (TransferID,UserID,MappingID,SourceFileName,ResultName,RustElapsedMs) VALUES (@P1,@P2,@P3,@P4,@P5,@P6)",&[&id,&uid,&mapping,&filename,&result_name,&elapsed_ms]).await.map_err(|e|e.to_string())?;Ok::<_,String>(())}.await;
-    if result.is_err(){let _=tokio::fs::remove_dir_all(&dir).await;return err(StatusCode::SERVICE_UNAVAILABLE,"無法儲存轉移紀錄")}
-    let bytes=match tokio::fs::read(target).await{Ok(b)=>b,Err(_)=>return err(StatusCode::INTERNAL_SERVER_ERROR,"無法讀取轉移結果")};let _=tokio::fs::remove_file(dir.join("mapping.csv")).await;
-    let mut response=Response::new(axum::body::Body::from(bytes));response.headers_mut().insert(header::CONTENT_TYPE,HeaderValue::from_static("application/pdf"));response.headers_mut().insert(header::CONTENT_DISPOSITION,HeaderValue::from_static("attachment; filename=transferred.pdf"));
-    for (key,val) in [("x-elapsed-ms",started.elapsed().as_millis().to_string()),("x-copied-annotations",copied),("x-relocated-annotations",relocated)]{if let (Ok(k),Ok(v))=(header::HeaderName::from_bytes(key.as_bytes()),HeaderValue::from_str(&val)){response.headers_mut().insert(k,v);}}response
+    let output=tokio::process::Command::new(worker).args([new.as_os_str(),source.as_os_str(),csv.as_os_str(),meta.as_os_str(),target.as_os_str()]).output().await.map_err(|e|format!("web_transfer_worker: {e}"))?;
+    if !output.status.success(){return Err(format!("web_transfer_worker: {}",String::from_utf8_lossy(&output.stderr).trim()))}
+    let elapsed_ms=started.elapsed().as_millis() as i64;let _=tokio::fs::remove_file(csv).await;
+    let mut db=database::connect_test_database().await?;
+    db.simple_query("IF COL_LENGTH('dbo.NoteTransferHistory','RustElapsedMs') IS NULL ALTER TABLE dbo.NoteTransferHistory ADD RustElapsedMs bigint NULL").await.map_err(|e|e.to_string())?;
+    let updated=db.execute("UPDATE dbo.NoteTransferHistory SET ResultName=@P1,RustElapsedMs=@P2 WHERE TransferID=@P3",&[&result_name,&elapsed_ms,&id]).await.map_err(|e|e.to_string())?;
+    Ok(updated.total()>0)
 }

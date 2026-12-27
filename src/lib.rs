@@ -7,6 +7,7 @@ pub mod py_strtables;
 pub mod pymu;
 pub mod pyalgo;
 pub mod migrate;
+pub mod diff;
 pub mod note_transfer;
 
 /// Match original blank pages to blank pages in an annotated copy.
@@ -130,3 +131,4 @@ pub mod mapping;
 
 pub mod annotation_transfer;
 pub mod editor_pages;
+pub mod note_export;

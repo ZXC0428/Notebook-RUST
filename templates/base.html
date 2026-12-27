@@ -301,7 +301,9 @@
                 localStorage.setItem('sys_processing_tasks', JSON.stringify(currentTasks));
 
                 if (reloaded) {
-                    setTimeout(() => location.reload(), 500);
+                    // 有清單的頁面只更新清單，不清掉使用者已選好的檔案
+                    if (window.refreshTaskList) window.refreshTaskList();
+                    else setTimeout(() => location.reload(), 500);
                 }
                 
                 return hasActiveTasks;
@@ -316,19 +318,40 @@
             setInterval(refreshTaskElapsedTimes, 1000);
             if (hasActive) {
                 // Only poll if there are active tasks
-                const pollInterval = setInterval(async () => {
-                    const stillActive = await checkTasks();
-                    if (!stillActive) {
-                        clearInterval(pollInterval); // Stop polling when all tasks are done
-                    }
-                }, 3000);
+                startTaskPolling();
             }
         });
+
+        let taskPollInterval = null;
+        function startTaskPolling() {
+            if (taskPollInterval) return;
+            taskPollInterval = setInterval(async () => {
+                const stillActive = await checkTasks();
+                if (!stillActive) {
+                    clearInterval(taskPollInterval); // Stop polling when all tasks are done
+                    taskPollInterval = null;
+                }
+            }, 3000);
+        }
+
+        // 送出新工作後呼叫（kind：mapping 或 notes），不重新整理頁面就開始追蹤進度
+        async function trackTask(kind, id) {
+            const known = JSON.parse(localStorage.getItem('sys_processing_tasks') || '{"mapping": [], "notes": []}');
+            if (!known[kind].includes(id)) known[kind].push(id);
+            localStorage.setItem('sys_processing_tasks', JSON.stringify(known));
+            startTaskPolling();
+            if (window.refreshTaskList) await window.refreshTaskList();
+        }
 
         // Listen for updates from other tabs
         window.addEventListener('storage', function(e) {
             if (e.key === 'sys_notifications') {
                 loadNotifs(); // Instantly update the bell icon if another tab adds a notification
+            }
+            // 其他分頁的工作有變動時，這一頁的清單也跟著更新
+            if (e.key === 'sys_processing_tasks' && window.refreshTaskList) {
+                window.refreshTaskList();
+                startTaskPolling();
             }
         });
     </script>

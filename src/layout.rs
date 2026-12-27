@@ -76,7 +76,7 @@ pub async fn require_user(state: &AppState, headers: &HeaderMap) -> Result<NavUs
     }
 }
 
-fn conditional(page: &str, name: &str, keep: bool) -> String {
+pub fn conditional(page: &str, name: &str, keep: bool) -> String {
     let (open, close) = (format!("<!--{name}-->"), format!("<!--/{name}-->"));
     let mut out = String::with_capacity(page.len());
     let mut rest = page;
@@ -148,4 +148,10 @@ pub fn render(user: &NavUser, path: &str, title: &str, extra_css: &str, page: &s
         .replace("{{EXTRA_JS}}", &format!("{session_js}{extra_js}"))
         .replace("{{CONTENT}}", content);
     Html(html).into_response()
+}
+
+/// A `Content-Disposition` value that keeps Chinese file names; `kind` is `inline` or `attachment`.
+pub fn disposition(kind: &str, name: &str) -> String {
+    let name: String = name.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+    format!("{kind}; filename*=UTF-8''{name}")
 }

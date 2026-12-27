@@ -5,6 +5,10 @@ use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
 
 pub type SqlClient = Client<Compat<TcpStream>>;
 
+/// Only this program's own database, never Notebook-Flask's `Hospital`.
+/// `NotebookRustTest` is its name before the test phase ended.
+fn is_allowed(database: &str) -> bool { matches!(database, "NotebookRust" | "NotebookRustTest") }
+
 pub async fn connect_test_database() -> Result<SqlClient, String> {
     let ado = env::var("NOTEBOOK_RUST_DATABASE_URL")
         .map_err(|_| "NOTEBOOK_RUST_DATABASE_URL is not configured".to_owned())?;
@@ -41,8 +45,8 @@ pub async fn connect_test_database() -> Result<SqlClient, String> {
         .first()
         .and_then(|row| row.get::<&str, _>("database_name"))
         .ok_or_else(|| "SQL Server did not return a database name".to_owned())?;
-    if database != "NotebookRustTest" {
-        return Err("Rust test service is restricted to NotebookRustTest".to_owned());
+    if !is_allowed(database) {
+        return Err("Rust test service is restricted to NotebookRust".to_owned());
     }
     Ok(client)
 }
@@ -50,4 +54,13 @@ pub async fn connect_test_database() -> Result<SqlClient, String> {
 pub async fn check_notebook_rust_test_db() -> Result<(), String> {
     let _client = connect_test_database().await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_flask_database_is_refused() {
+        assert!(super::is_allowed("NotebookRust") && super::is_allowed("NotebookRustTest"));
+        assert!(!super::is_allowed("Hospital") && !super::is_allowed("Hospital_data") && !super::is_allowed("master"));
+    }
 }

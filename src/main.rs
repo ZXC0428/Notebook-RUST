@@ -10,16 +10,22 @@ use std::{env, net::SocketAddr, time::Duration};
 use tokio::net::TcpListener;
 
 mod auth;
+mod audit;
+mod backup;
 mod database;
 mod web_mapping;
 mod versions;
 mod home;
 mod documents;
 mod mapping_records;
+mod mapping_diff;
 mod transfer_records;
+mod task_queue;
 mod accounts;
 mod admin;
 mod layout;
+mod email;
+mod verification;
 
 #[derive(Clone)]
 struct AppState {
@@ -71,16 +77,16 @@ async fn capabilities() -> Json<Capabilities> {
 
 async fn database_health() -> impl IntoResponse {
     match database::check_notebook_rust_test_db().await {
-        Ok(()) => (StatusCode::OK, Json(serde_json::json!({"status": "ok", "database": "NotebookRustTest"}))).into_response(),
+        Ok(()) => (StatusCode::OK, Json(serde_json::json!({"status": "ok", "database": "NotebookRust"}))).into_response(),
         Err(error) => {
             eprintln!("Rust test database check failed: {error}");
-            (StatusCode::SERVICE_UNAVAILABLE, Json(serde_json::json!({"status": "unavailable", "database": "NotebookRustTest"}))).into_response()
+            (StatusCode::SERVICE_UNAVAILABLE, Json(serde_json::json!({"status": "unavailable", "database": "NotebookRust"}))).into_response()
         }
     }
 }
 
 #[derive(Deserialize)]
-struct LoginQuery { error: Option<String> }
+struct LoginQuery { error: Option<String>, notice: Option<String> }
 
 const LOGIN_ERRORS: &[(&str, &str)] = &[
     ("invalid", "帳號或密碼錯誤"),
@@ -91,6 +97,7 @@ const LOGIN_ERRORS: &[(&str, &str)] = &[
 async fn login_page(axum::extract::Query(query): axum::extract::Query<LoginQuery>) -> Html<String> {
     // Same markup as Flask's flashed login messages.
     let message = query.error.as_deref().and_then(|code| LOGIN_ERRORS.iter().find(|(c, _)| *c == code)).map(|(_, m)| *m);
+    let notice = if query.notice.as_deref() == Some("reset") { "<div class=\"alert alert-success mt-4 py-2\" role=\"alert\">密碼已重設，請使用新密碼登入。</div>" } else { "" };
     let flash = message.map(|m| format!(r#"
                         <div class="mt-4">
                                 <div class="alert alert-custom  d-flex align-items-center fade show" role="alert">
@@ -100,7 +107,7 @@ async fn login_page(axum::extract::Query(query): axum::extract::Query<LoginQuery
                                     <div>{}</div>
                                 </div>
                         </div>"#, layout::escape(m))).unwrap_or_default();
-    Html(include_str!("../templates/login.html").replace("<!--FLASH-->", &flash))
+    Html(include_str!("../templates/login.html").replace("<!--FLASH-->", &format!("{notice}{flash}")))
 }
 
 async fn login_submit(State(state): State<AppState>, Form(form): Form<LoginForm>) -> Response {
@@ -112,12 +119,14 @@ async fn login_submit(State(state): State<AppState>, Form(form): Form<LoginForm>
         return Redirect::to("/login?error=invalid").into_response();
     }
     match auth::authenticate(username, &form.password).await {
-        Ok(Some(user_id)) => {
+        Ok(auth::Login::Success(user_id)) => {
+            audit::write("auth_login_success", Some(user_id), serde_json::json!({"login_id": username, "status": "success"})).await;
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
             let Some(cookie) = auth::make_session_cookie(user_id, secret, now) else {
                 return Redirect::to("/login?error=unavailable").into_response();
             };
-            let mut response = Redirect::to("/").into_response();
+            let start = if verification::should_suggest(user_id).await { "/profile?email_suggestion=1" } else { "/" };
+            let mut response = Redirect::to(start).into_response();
             if let Ok(value) = HeaderValue::from_str(&cookie) {
                 response.headers_mut().insert(header::SET_COOKIE, value);
                 response
@@ -125,7 +134,11 @@ async fn login_submit(State(state): State<AppState>, Form(form): Form<LoginForm>
                 Redirect::to("/login?error=unavailable").into_response()
             }
         }
-        Ok(None) => Redirect::to("/login?error=invalid").into_response(),
+        Ok(failed) => {
+            let (user_id, reason) = match failed { auth::Login::WrongPassword(id) => (Some(id), "密碼錯誤"), _ => (None, "帳號不存在") };
+            audit::write("auth_login_failed", user_id, serde_json::json!({"login_id": username, "reason": reason})).await;
+            Redirect::to("/login?error=invalid").into_response()
+        }
         Err(error) => {
             eprintln!("Rust login failed: {error}");
             Redirect::to("/login?error=unavailable").into_response()
@@ -133,7 +146,10 @@ async fn login_submit(State(state): State<AppState>, Form(form): Form<LoginForm>
     }
 }
 
-async fn logout() -> Response {
+async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if let Some(uid) = layout::session_id(&state, &headers) {
+        audit::write("auth_logout", Some(uid), serde_json::json!({})).await;
+    }
     let mut response = Redirect::to("/login").into_response();
     response.headers_mut().insert(header::SET_COOKIE, HeaderValue::from_static("nb_rust_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"));
     response
@@ -166,13 +182,6 @@ async fn mapping_page(State(state): State<AppState>, headers: HeaderMap) -> Resp
 async fn notes_page(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let user = match layout::require_user(&state, &headers).await { Ok(user) => user, Err(response) => return response };
     layout::render(&user, "/notes", "筆記轉移 - PDF做筆記", "    <link rel=\"stylesheet\" href=\"/static/css/mapping.css\"> ", include_str!("../templates/pages/notes.html"))
-}
-
-/// Flask polls this for queued background tasks. Rust runs mapping and transfer
-/// within the request, so nothing is ever left processing.
-async fn user_processing_tasks(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if layout::session_id(&state, &headers).is_none() { return StatusCode::UNAUTHORIZED.into_response(); }
-    Json(serde_json::json!({"mapping": [], "notes": []})).into_response()
 }
 
 async fn edit_page(State(state): State<AppState>, headers: HeaderMap) -> Response {
@@ -209,9 +218,34 @@ async fn not_found() -> Response {
     (StatusCode::NOT_FOUND, [(header::CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"))], "Not found").into_response()
 }
 
+/// Flask's reader accepts unquoted values containing spaces, such as Gmail app
+/// passwords; dotenvy stops at such a line and skips every setting after it.
+fn quote_spaced_values(text: &str) -> String {
+    text.trim_start_matches('\u{feff}').lines().map(|line| {
+        let Some((key, value)) = line.split_once('=') else { return line.to_owned() };
+        let value = value.trim();
+        let plain = !value.starts_with(['"', '\'']) && !value.contains(['#', '\'']);
+        if plain && !key.trim_start().starts_with('#') && value.contains(char::is_whitespace) { format!("{key}='{value}'") } else { line.to_owned() }
+    }).collect::<Vec<_>>().join("\n")
+}
+
+fn load_env() {
+    let path = [std::path::PathBuf::from(".env"), std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".env")].into_iter().find(|p| p.is_file());
+    let Some(path) = path else { return };
+    match std::fs::read_to_string(&path) {
+        // The error itself is not printed because it quotes the line, which may hold a password.
+        Ok(text) => if dotenvy::from_read(quote_spaced_values(&text).as_bytes()).is_err() {
+            eprintln!(".env has a line that cannot be read; the settings after it were ignored");
+        },
+        Err(error) => eprintln!("cannot read .env: {error}"),
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let _ = dotenvy::dotenv();
+    load_env();
+    if env::args().nth(1).as_deref() == Some("--backup-now") { std::process::exit(if backup::run_and_report().await { 0 } else { 1 }); }
+    println!("{}", if email::Settings::from_env().can_send() { "E-mail: ready" } else { "E-mail: not configured (GMAIL_* in .env)" });
     let host = env::var("NOTEBOOK_RUST_HOST").unwrap_or_else(|_| "127.0.0.1".to_owned());
     let port = env::var("NOTEBOOK_RUST_PORT").ok().and_then(|s| s.parse::<u16>().ok()).unwrap_or(50003);
     let addr: SocketAddr = format!("{host}:{port}").parse()?;
@@ -227,15 +261,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/mapping", get(mapping_page))
         .route("/notes", get(notes_page))
         .route("/profile", get(accounts::profile).post(accounts::change_password))
+        .route("/profile/email", post(verification::request_email))
+        .route("/profile/email/verify", post(verification::verify_email))
+        .route("/profile/email/resend", post(verification::resend_email))
+        .route("/profile/email/unbind", post(verification::unbind_email))
+        .route("/profile/email/dismiss-suggestion", post(verification::dismiss_suggestion))
+        .route("/forgot-password", get(verification::forgot_page).post(verification::forgot_submit))
+        .route("/reset-password", get(verification::reset_page).post(verification::reset_submit))
         .route("/admin/manage_user", post(accounts::manage_user))
-        .route("/api/user_processing_tasks", get(user_processing_tasks))
         .route("/api/transfers", get(home::transfers))
         .route("/health", get(health))
         .route("/static/{*path}", get(static_file))
         .merge(web_mapping::routes())
+        .merge(mapping_diff::routes())
         .merge(versions::routes())
         .merge(documents::routes())
         .merge(transfer_records::routes())
+        .merge(task_queue::routes())
         .route("/api/capabilities", get(capabilities))
         .route("/api/me", get(current_user))
         .route("/api/home", get(home::data))
@@ -245,16 +287,30 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/mapping/history/{id}", axum::routing::delete(home::delete_mapping))
         .route("/api/mapping/history/{id}/csv", get(home::download_mapping))
         .route("/api/mapping/records", post(mapping_records::create))
+        .route("/api/transfers/batch_download", post(home::batch_download))
         .route("/api/transfers/{id}", get(home::download_transfer).delete(home::delete_transfer))
         .route("/api/db/health", get(database_health))
         .fallback(not_found)
+        .layer(axum::middleware::from_fn_with_state(state.clone(), audit::record))
         .with_state(state);
     let listener = TcpListener::bind(addr).await?;
     println!("Notebook-RUST listening on http://{addr}");
-    axum::serve(listener, app)
-        .with_graceful_shutdown(async { tokio::signal::ctrl_c().await.ok(); tokio::time::sleep(Duration::from_millis(50)).await; })
+    tokio::spawn(task_queue::run());
+    tokio::spawn(backup::run_daily());
+    axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
+        .with_graceful_shutdown(async { tokio::signal::ctrl_c().await.ok(); task_queue::stop(); tokio::time::sleep(Duration::from_millis(50)).await; })
         .await?;
-    Ok(())
+    // Do not wait for a running comparison; the next start repeats it.
+    std::process::exit(0)
 }
 
-
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn values_with_spaces_do_not_stop_the_settings_file() {
+        let text = super::quote_spaced_values("\u{feff}A=\"x y\"\r\n# note = a b\r\nB=abcd efgh ijkl\r\nC=1 # one\r\nD=2");
+        let read: Vec<_> = dotenvy::from_read_iter(text.as_bytes()).map(|item| item.unwrap()).collect();
+        let expected = [("A", "x y"), ("B", "abcd efgh ijkl"), ("C", "1"), ("D", "2")];
+        assert_eq!(read, expected.map(|(k, v)| (k.to_owned(), v.to_owned())));
+    }
+}

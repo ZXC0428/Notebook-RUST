@@ -6,7 +6,9 @@ use uuid::Uuid;
 
 type HmacSha256 = Hmac<Sha256>;
 
-pub async fn authenticate(username: &str, password: &str) -> Result<Option<Uuid>, String> {
+pub enum Login { Success(Uuid), WrongPassword(Uuid), UnknownAccount }
+
+pub async fn authenticate(username: &str, password: &str) -> Result<Login, String> {
     let mut client = database::connect_test_database().await?;
     let stream = client
         .query(
@@ -16,14 +18,14 @@ pub async fn authenticate(username: &str, password: &str) -> Result<Option<Uuid>
         .await
         .map_err(|e| format!("Login query failed: {e}"))?;
     let mut rows = stream.into_first_result().await.map_err(|e| format!("Login result failed: {e}"))?;
-    let Some(row) = rows.pop() else { return Ok(None) };
+    let Some(row) = rows.pop() else { return Ok(Login::UnknownAccount) };
     let id = row.try_get::<Uuid, _>(0).map_err(|e| format!("Invalid account ID type: {e}"))?;
-    let Some(id) = id else { return Ok(None) };
-    let Some(stored) = row.get::<&str, _>(1) else { return Ok(None) };
-    if !password_matches(stored, password) { return Ok(None); }
+    let Some(id) = id else { return Ok(Login::UnknownAccount) };
+    let Some(stored) = row.get::<&str, _>(1) else { return Ok(Login::WrongPassword(id)) };
+    if !password_matches(stored, password) { return Ok(Login::WrongPassword(id)); }
     // As in Flask; shown on the user management page. Not worth failing a login over.
     if let Err(e) = client.execute("UPDATE dbo.Users SET Last_login=GETDATE() WHERE ID=@P1", &[&id]).await { eprintln!("Last_login update failed: {e}"); }
-    Ok(Some(id))
+    Ok(Login::Success(id))
 }
 
 pub fn make_session_cookie(user_id: Uuid, secret: &str, now: u64) -> Option<String> {

@@ -38,7 +38,7 @@ async fn upload(State(state):State<AppState>,headers:HeaderMap,mut data:Multipar
     let parse_path=path.clone();let parsed=tokio::task::spawn_blocking(move||notebook_rust::mapping::extract_pages(&parse_path).map(|x|x.len() as i32).map_err(|e|e.to_string())).await;
     let pages=match parsed{Ok(Ok(n)) if n>0=>n,_=>{let _=tokio::fs::remove_file(&path).await;return err(StatusCode::BAD_REQUEST,"PDF 無法讀取")}};
     let result=async{let mut db=database::connect_test_database().await?;let size=pdf.len() as i64;db.execute("INSERT INTO dbo.DocVersion (ID,FileName,Author,Uploader,Size,Pages,Version) VALUES (@P1,@P2,@P3,@P4,@P5,@P6,@P7)",&[&id,&filename,&author,&uid,&size,&pages,&version]).await.map_err(|e|e.to_string())?;Ok::<_,String>(())}.await;
-    match result{Ok(())=>Json(serde_json::json!({"success":true,"id":id})).into_response(),Err(e)=>{eprintln!("version insert failed: {e}");let _=tokio::fs::remove_file(path).await;err(StatusCode::SERVICE_UNAVAILABLE,"儲存文件版本失敗")}}
+    match result{Ok(())=>(axum::Extension(crate::audit::Files(filename)),Json(serde_json::json!({"success":true,"id":id}))).into_response(),Err(e)=>{eprintln!("version insert failed: {e}");let _=tokio::fs::remove_file(path).await;err(StatusCode::SERVICE_UNAVAILABLE,"儲存文件版本失敗")}}
 }
 fn valid_id(id:&str)->bool{id.starts_with("doc")&&(id.len()==11||id.len()==35)&&id[3..].bytes().all(|b|b.is_ascii_hexdigit())}
 #[derive(Deserialize)]
@@ -55,10 +55,10 @@ async fn edit(State(state):State<AppState>,headers:HeaderMap,Path(id):Path<Strin
 async fn download(State(state):State<AppState>,headers:HeaderMap,Path(id):Path<String>,Query(query):Query<std::collections::HashMap<String,String>>)->Response{
     if user(&state,&headers).is_none(){return err(StatusCode::UNAUTHORIZED,"請先登入")}
     if !valid_id(&id){return err(StatusCode::NOT_FOUND,"找不到文件")}
-    let exists=async{let mut db=database::connect_test_database().await?;let rows=db.query("SELECT ID FROM dbo.DocVersion WHERE ID=@P1",&[&id]).await.map_err(|e|e.to_string())?.into_first_result().await.map_err(|e|e.to_string())?;Ok::<_,String>(!rows.is_empty())}.await;
-    match exists{Ok(true)=>{},Ok(false)=>return err(StatusCode::NOT_FOUND,"找不到文件"),Err(_)=>return err(StatusCode::SERVICE_UNAVAILABLE,"資料庫無法使用")}
-    let disposition=if query.get("download").is_some(){"attachment"}else{"inline"};
-    match tokio::fs::read(folder().join(format!("{id}.pdf"))).await{Ok(bytes)=>([(header::CONTENT_TYPE,"application/pdf"),(header::CONTENT_DISPOSITION,disposition)],bytes).into_response(),Err(_)=>err(StatusCode::NOT_FOUND,"找不到文件")}
+    let found=async{let mut db=database::connect_test_database().await?;let rows=db.query("SELECT FileName FROM dbo.DocVersion WHERE ID=@P1",&[&id]).await.map_err(|e|e.to_string())?.into_first_result().await.map_err(|e|e.to_string())?;Ok::<_,String>(rows.first().map(|r|r.get::<&str,_>(0).unwrap_or("document.pdf").to_owned()))}.await;
+    let name=match found{Ok(Some(name))=>name,Ok(None)=>return err(StatusCode::NOT_FOUND,"找不到文件"),Err(_)=>return err(StatusCode::SERVICE_UNAVAILABLE,"資料庫無法使用")};
+    let kind=if query.get("download").is_some(){"attachment"}else{"inline"};
+    match tokio::fs::read(folder().join(format!("{id}.pdf"))).await{Ok(bytes)=>([(header::CONTENT_TYPE,"application/pdf".to_owned()),(header::CONTENT_DISPOSITION,crate::layout::disposition(kind,&name))],bytes).into_response(),Err(_)=>err(StatusCode::NOT_FOUND,"找不到文件")}
 }
 async fn delete(State(state):State<AppState>,headers:HeaderMap,Path(id):Path<String>)->Response{
     let Some(uid)=user(&state,&headers) else{return err(StatusCode::UNAUTHORIZED,"請先登入")};if !valid_id(&id){return err(StatusCode::NOT_FOUND,"找不到文件")}

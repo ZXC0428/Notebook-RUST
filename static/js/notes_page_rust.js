@@ -61,14 +61,15 @@ function buildCard(row) {
     elapsed.id = `task-elapsed-${row.id}`;
     const ms = Number(row.elapsed_ms || 0);
     elapsed.dataset.taskStatus = state === 'DONE' ? '' : state;
-    elapsed.dataset.startedAt = row.started_at || (ms > 0 ? new Date(0).toISOString() : '');
-    elapsed.dataset.finishedAt = row.started_at ? '' : (ms > 0 ? new Date(ms).toISOString() : (state === 'DONE' || state === 'ERROR' ? 'done' : ''));
-    elapsed.textContent = ms > 0 ? '處理時間計算中…' : '已完成(未記錄處理時間)';
+    elapsed.dataset.startedAt = ms > 0 ? new Date(0).toISOString() : (row.started_at || '');
+    elapsed.dataset.finishedAt = ms > 0 ? new Date(ms).toISOString() : (row.finished_at || (state === 'DONE' || state === 'ERROR' ? 'done' : ''));
 
     const statusHolder = el('div');
     statusHolder.id = `status-container-${row.id}`;
     if (state === 'QUEUED') {
-        statusHolder.append(el('span', 'badge bg-warning bg-opacity-10 text-dark border border-warning border-opacity-25 fw-normal', 'queued'));
+        const badge = el('span', 'badge bg-warning bg-opacity-10 text-dark border border-warning border-opacity-25 fw-normal', 'queued');
+        badge.id = `status-badge-${row.id}`;
+        statusHolder.append(badge);
     } else if (state === 'PROCESSING') {
         statusHolder.innerHTML = `
                 <span id="status-badge-${row.id}" class="badge bg-secondary bg-opacity-10 text-secondary border border-secondary border-opacity-10 fw-normal d-flex align-items-center gap-1 processing-badge" style="width: fit-content;">
@@ -92,7 +93,7 @@ function buildCard(row) {
     const actions = el('div', 'd-flex gap-2 ms-md-auto flex-shrink-0 mt-3 mt-md-0 border-start-md ps-md-2');
     const download = el('a', 'btn btn-sm btn-outline-dark px-3' + (state === 'DONE' ? '' : ' disabled'), '下載');
     download.id = `download-btn-${row.id}`;
-    download.href = row.id === 'pending' ? '#' : '/api/transfers/' + encodeURIComponent(row.id);
+    download.href = '/api/transfers/' + encodeURIComponent(row.id);
     const remove = el('button', 'btn btn-sm btn-outline-danger px-3' + (state === 'QUEUED' || state === 'PROCESSING' ? ' disabled' : ''), '刪除');
     remove.id = `delete-btn-${row.id}`;
     remove.type = 'button';
@@ -106,6 +107,7 @@ function buildCard(row) {
 }
 
 function renderHistory(records) {
+    const checked = new Set([...document.querySelectorAll('.doc-checkbox:checked')].map(box => box.value));
     transferList.replaceChildren();
     if (!records.length) {
         const empty = el('div', 'col-12 text-center py-5');
@@ -114,6 +116,7 @@ function renderHistory(records) {
         return;
     }
     for (const row of sortRecords(records)) transferList.append(buildCard(row));
+    for (const box of document.querySelectorAll('.doc-checkbox')) box.checked = checked.has(box.value);
     refreshTaskElapsedTimes();
 }
 
@@ -137,6 +140,14 @@ async function loadPage() {
     }
 }
 
+// base 版面在工作開始、完成時呼叫：只更新清單，保留上方已選好的檔案。
+window.refreshTaskList = async function () {
+    try {
+        const response = await fetch('/api/transfers');
+        if (response.ok) renderHistory((await readJson(response)).history || []);
+    } catch (e) { console.error('Refresh Error:', e); }
+};
+
 async function runMigrate() {
     const form = document.getElementById('migrateForm');
 
@@ -147,39 +158,30 @@ async function runMigrate() {
     }
 
     const submitBtn = document.getElementById('migrateSubmitBtn');
+    const originalText = submitBtn.textContent;
     submitBtn.disabled = true;
+    submitBtn.textContent = '上傳中…';
 
     const fileInput = form.querySelector('input[name="old_pdf"]');
-    const select = form.querySelector('select[name="mapping_id"]');
     const formData = new FormData();
-    formData.append('mapping_id', select.value);
+    formData.append('mapping_id', form.querySelector('select[name="mapping_id"]').value);
     formData.append('pdf', fileInput.files[0]);
 
-    // Rust 轉移為同步執行：先顯示與 Flask 相同的 processing 紀錄，完成後重新整理。
-    const pending = buildCard({ id: 'pending', name: fileInput.files[0].name, result: 'PROCESSING', time: '', started_at: new Date().toISOString(), old: '', new: '' });
-    const versionText = select.selectedOptions[0]?.textContent.trim();
-    if (versionText) pending.querySelector('.text-secondary.fw-bold').textContent = versionText;
-    pending.querySelectorAll('input').forEach(control => { control.disabled = true; });
-    if (transferList.querySelector('.text-center.py-5')) transferList.replaceChildren();
-    transferList.prepend(pending);
-    refreshTaskElapsedTimes();
-
+    // 上傳完成就加入排隊，不必等前一筆做完。
     try {
         const res = await fetch('/api/transfers/run', { method: 'POST', body: formData });
-        if (res.ok) {
-            addNotif('success', '一筆筆記轉移已成功完成');
-            location.reload();
+        const data = await readJson(res);
+        if (res.ok && data.id) {
+            fileInput.value = '';
+            await trackTask('notes', data.id);
         } else {
-            const data = await readJson(res);
-            pending.remove();
-            addNotif('error', '一筆筆記轉移失敗');
             Swal.fire({ icon: 'error', title: '轉移失敗', text: data.message || `伺服器錯誤 (${res.status})` });
-            submitBtn.disabled = false;
         }
     } catch (e) {
-        pending.remove();
         Swal.fire({ icon: 'error', title: '系統錯誤', text: '請檢查伺服器連線' });
+    } finally {
         submitBtn.disabled = false;
+        submitBtn.textContent = originalText;
     }
 }
 
@@ -256,17 +258,25 @@ function submitBatch(action) {
             flashAndReload('success', `成功刪除 ${successCount} 筆紀錄`);
         });
     } else if (action === 'batch_download') {
-        for (const cb of checkboxes) {
-            const link = document.getElementById(`download-btn-${cb.value}`);
-            if (link && !link.classList.contains('disabled')) {
-                const a = document.createElement('a');
-                a.href = link.href;
-                a.download = '';
-                document.body.append(a);
-                a.click();
-                a.remove();
-            }
+        const ids = [...checkboxes].map(cb => cb.value).filter(id => {
+            const link = document.getElementById(`download-btn-${id}`);
+            return link && !link.classList.contains('disabled');
+        });
+        if (ids.length === 0) {
+            Swal.fire({ icon: 'warning', title: '選取的紀錄尚無可下載的檔案', showConfirmButton: false, timer: 2000 });
+            return;
         }
+        const form = el('form');
+        form.method = 'post';
+        form.action = '/api/transfers/batch_download';
+        const input = el('input');
+        input.type = 'hidden';
+        input.name = 'ids';
+        input.value = ids.join(',');
+        form.append(input);
+        document.body.append(form);
+        form.submit();
+        form.remove();
     }
 }
 

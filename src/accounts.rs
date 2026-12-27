@@ -1,6 +1,6 @@
 //! Account pages and actions, following Notebook-Flask's `modules/auth.py`:
 //! the profile page (with password change) and `/admin/manage_user`.
-//! E-mail binding is not included because this version cannot send mail.
+//! E-mail binding and password reset are in `verification.rs`.
 
 use axum::{
     extract::{Form, Query, State},
@@ -12,27 +12,16 @@ use notebook_rust::password::{generate_password_hash, password_matches};
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::{admin, database::{self, SqlClient}, layout, AppState};
+use crate::{admin, audit, database::{self, SqlClient}, layout, verification, AppState};
 
 async fn hash_password(password: String) -> Result<String, String> {
     tokio::task::spawn_blocking(move || generate_password_hash(&password)).await.map_err(|e| e.to_string())
 }
 
-/// Same table and action names as Flask. Passwords are never passed in.
-async fn audit(db: &mut SqlClient, action: &str, actor: Uuid, detail: serde_json::Value) {
-    let result = db
-        .execute(
-            "INSERT INTO dbo.Audit_logs ([Action],CreatedAt,User_id,Detail_json) VALUES (@P1,SYSDATETIMEOFFSET(),@P2,@P3)",
-            &[&action, &actor.to_string(), &detail.to_string()],
-        )
-        .await;
-    if let Err(error) = result { eprintln!("audit log: {error}"); }
-}
-
 // ---- Profile ----
 
 #[derive(Deserialize)]
-pub struct ProfileQuery { msg: Option<String> }
+pub struct ProfileQuery { msg: Option<String>, verify_email: Option<String>, email_bound: Option<String>, email_suggestion: Option<String> }
 
 #[derive(Deserialize)]
 pub struct PasswordForm {
@@ -47,17 +36,49 @@ const PROFILE_MESSAGES: &[(&str, &str, &str)] = &[
     ("mismatch", "alert-danger", "新密碼與確認密碼不一致。"),
     ("current", "alert-danger", "目前密碼不正確。"),
     ("unavailable", "alert-danger", "密碼尚未更新，請稍後再試。"),
+    ("email_sent", "alert-success", "驗證碼已寄至 {email}，請至信箱查看；先前的驗證碼已失效。"),
+    ("email_already", "alert-success", "此 Email 已完成綁定，無需再次驗證。"),
+    ("email_bound", "alert-success", "Email 已完成綁定。"),
+    ("email_unbound", "alert-success", "Email 已取消綁定。"),
+    ("email_invalid", "alert-danger", "請輸入有效的 Email。"),
+    ("email_missing", "alert-danger", "請先輸入要綁定的 Email。"),
+    ("email_code", "alert-danger", "驗證碼無效、已過期或輸入次數過多。"),
+    ("email_wait", "alert-danger", "{wait}"),
+    ("email_limit", "alert-danger", verification::TOO_MANY),
+    ("email_unconfigured", "alert-danger", crate::email::NOT_CONFIGURED),
+    ("email_failed", "alert-danger", crate::email::UNAVAILABLE),
+    ("email_database", "alert-danger", "資料庫暫時無法使用，請稍後再試。"),
 ];
 
 pub async fn profile(State(state): State<AppState>, headers: HeaderMap, Query(query): Query<ProfileQuery>) -> Response {
     let user = match layout::require_user(&state, &headers).await { Ok(user) => user, Err(response) => return response };
+    let email = match verification::email_state(user.id).await {
+        Ok(email) => email,
+        Err(error) => { eprintln!("profile e-mail: {error}"); return StatusCode::SERVICE_UNAVAILABLE.into_response() }
+    };
     let message = query.msg.as_deref().and_then(|code| PROFILE_MESSAGES.iter().find(|(c, _, _)| *c == code));
     let alert = message
-        .map(|(_, class, text)| format!("<div class=\"alert {class} py-2\" role=\"alert\">{text}</div>"))
+        .map(|(_, class, text)| {
+            let text = text.replace("{wait}", &verification::wait_message()).replace("{email}", &layout::escape(email.pending.as_deref().unwrap_or("您的信箱")));
+            format!("<div class=\"alert {class} py-2\" role=\"alert\">{text}</div>")
+        })
         .unwrap_or_default();
-    let show_form = message.is_some_and(|(code, _, _)| *code != "updated");
+    let show_form = message.is_some_and(|(code, _, _)| matches!(*code, "incomplete" | "mismatch" | "current" | "unavailable"));
+    let verifying = query.verify_email.is_some() && email.pending.is_some();
+    let bound = email.bound.as_deref().map(layout::escape);
+    let email_status = bound.as_ref().map(|e| format!("{e} <span class=\"badge text-bg-success ms-1\">已驗證</span>")).unwrap_or_else(|| "尚未綁定".to_owned());
     let or_dash = |v: &str| if v.is_empty() { "-".to_owned() } else { layout::escape(v) };
-    let page = include_str!("../templates/pages/profile.html")
+    let mut page = include_str!("../templates/pages/profile.html").to_owned();
+    for (name, keep) in [
+        ("EMAIL_VERIFY", verifying),
+        ("EMAIL_BOUND", !verifying && bound.is_some()),
+        ("EMAIL_NONE", !verifying && bound.is_none()),
+        ("EMAIL_DONE", query.email_bound.is_some() && bound.is_some()),
+        ("EMAIL_SUGGEST", query.email_suggestion.is_some()),
+    ] { page = layout::conditional(&page, name, keep); }
+    let page = page
+        .replace("{{P_EMAIL_STATUS}}", &email_status)
+        .replace("{{P_EMAIL}}", bound.as_deref().unwrap_or(""))
         .replace("{{P_SHOW}}", if show_form { "show" } else { "" })
         .replace("{{P_EXPANDED}}", if show_form { "true" } else { "false" })
         .replace("{{P_ALERT}}", &alert)
@@ -80,12 +101,12 @@ pub async fn change_password(State(state): State<AppState>, headers: HeaderMap, 
             .into_first_result().await.map_err(|e| e.to_string())?;
         let stored = rows.first().and_then(|r| r.get::<&str, _>(0)).unwrap_or("").to_owned();
         if stored.is_empty() || !password_matches(&stored, &form.current_password) {
-            audit(&mut db, "auth_change_password_failed", user.id, serde_json::json!({"reason": "current_password_incorrect"})).await;
+            audit::write("auth_change_password_failed", Some(user.id), serde_json::json!({"reason": "current_password_incorrect"})).await;
             return Ok::<_, String>("current");
         }
         let hash = hash_password(form.new_password).await?;
         db.execute("UPDATE dbo.Users SET [Password]=@P1 WHERE ID=@P2", &[&hash, &user.id]).await.map_err(|e| e.to_string())?;
-        audit(&mut db, "auth_change_password", user.id, serde_json::json!({"status": "success"})).await;
+        audit::write("auth_change_password", Some(user.id), serde_json::json!({"status": "success"})).await;
         Ok("updated")
     }.await;
     match result {
@@ -143,11 +164,7 @@ pub async fn manage_user(State(state): State<AppState>, headers: HeaderMap, Json
         _ => refuse(StatusCode::BAD_REQUEST, "不支援的操作"),
     };
     match outcome {
-        Ok(message) => {
-            let detail = serde_json::json!({"id": input.id, "user_id": input.user_id, "name": input.name, "position": input.position, "location": input.location, "password_changed": !input.password.is_empty()});
-            audit(&mut db, &format!("auth_manage_user_{}", input.action), actor.id, detail).await;
-            reply(StatusCode::OK, true, message)
-        }
+        Ok(message) => reply(StatusCode::OK, true, message),
         Err((status, message)) => reply(status, false, &message),
     }
 }

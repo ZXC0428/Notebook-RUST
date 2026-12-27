@@ -17,19 +17,38 @@ function labelled(label, valueNode) {
     return item;
 }
 
+function isActive(row) {
+    return row.state === 'QUEUED' || row.state === 'PROCESSING';
+}
+
 // 以 base 版面的 refreshTaskElapsedTimes() 顯示處理耗時，格式與 Flask 相同。
 function elapsedNode(row) {
     const node = el('div', 'task-elapsed small');
     node.id = `task-elapsed-${row.id}`;
     const ms = Number(row.elapsed_ms || 0);
-    node.dataset.taskStatus = '';
-    node.dataset.startedAt = ms > 0 ? new Date(0).toISOString() : '';
-    node.dataset.finishedAt = ms > 0 ? new Date(ms).toISOString() : (row.time || 'done');
-    node.textContent = ms > 0 ? '處理時間計算中…' : '已完成(未記錄處理時間)';
+    node.dataset.taskStatus = isActive(row) ? row.state : '';
+    node.dataset.startedAt = ms > 0 ? new Date(0).toISOString() : (row.started_at || '');
+    node.dataset.finishedAt = ms > 0 ? new Date(ms).toISOString() : (row.finished_at || (isActive(row) ? '' : 'done'));
     return node;
 }
 
 function statusBadge(row) {
+    if (row.state === 'QUEUED') {
+        const badge = el('span', 'badge bg-warning bg-opacity-10 text-dark border border-warning border-opacity-25 fw-normal', 'queued');
+        badge.id = `status-badge-${row.id}`;
+        return badge;
+    }
+    if (row.state === 'PROCESSING') {
+        const badge = el('span', 'badge bg-secondary bg-opacity-10 text-secondary border border-secondary border-opacity-10 fw-normal d-flex align-items-center gap-1 processing-badge');
+        badge.id = `status-badge-${row.id}`;
+        badge.style.width = 'fit-content';
+        const spinner = el('span', 'spinner-border spinner-border-sm');
+        spinner.setAttribute('role', 'status');
+        spinner.setAttribute('aria-hidden', 'true');
+        spinner.style.cssText = 'width: 0.7rem; height: 0.7rem;';
+        badge.append(spinner, 'processing...');
+        return badge;
+    }
     const ok = Number(row.status) === 1;
     const badge = el('span', ok
         ? 'badge bg-success bg-opacity-10 text-success border border-success border-opacity-10 fw-normal'
@@ -99,11 +118,13 @@ function buildCard(row) {
     detail.id = `detail-btn-${row.id}`;
     detail.dataset.bsToggle = 'modal';
     detail.dataset.bsTarget = `#detailModal_${row.id}`;
+    detail.disabled = isActive(row);
     actions.append(detail);
     if (window.__isManager) {
         const remove = el('button', 'btn btn-sm btn-outline-danger px-3', '刪除');
         remove.type = 'button';
         remove.id = `delete-btn-${row.id}`;
+        remove.disabled = row.state === 'PROCESSING';
         remove.addEventListener('click', () => deleteMappingRecord(row.id));
         actions.append(remove);
     }
@@ -166,6 +187,13 @@ function buildModal(row) {
 
     const footer = el('div', 'modal-footer bg-light border-0 gap-2');
     if (ok) {
+        const diffPage = '/mapping/diff/' + encodeURIComponent(row.id);
+        const web = el('a', 'btn btn-primary px-3');
+        web.href = diffPage;
+        web.append(el('i', 'bi bi-layout-text-sidebar-reverse me-1'), '查看網頁差異');
+        const marked = el('a', 'btn btn-danger px-3', '下載差異標記(PDF)');
+        marked.href = diffPage + '/pdf/new?download=1';
+        footer.append(web, marked);
         const csv = el('a', 'btn btn-success px-4', '下載對應表(CSV)');
         csv.href = '/api/mapping/history/' + encodeURIComponent(row.id) + '/csv';
         footer.append(csv);
@@ -185,6 +213,7 @@ function buildModal(row) {
 }
 
 function renderHistory(history) {
+    const checked = new Set([...document.querySelectorAll('.doc-checkbox:checked')].map(box => box.value));
     mappingList.replaceChildren();
     detailModals.replaceChildren();
     const visible = history.filter(row => row.published || window.__isManager);
@@ -198,6 +227,7 @@ function renderHistory(history) {
         mappingList.append(buildCard(row));
         detailModals.append(buildModal(row));
     }
+    for (const box of document.querySelectorAll('.doc-checkbox')) box.checked = checked.has(box.value);
     refreshTaskElapsedTimes();
 }
 
@@ -222,62 +252,47 @@ async function loadPage() {
     }
 }
 
-function processingCard(form) {
-    const option = (name) => form.querySelector(`select[name="${name}"]`).selectedOptions[0]?.textContent || '';
-    const card = buildCard({ id: 'pending', old_name: option('old_pdf_id'), new_name: option('new_pdf_id'), status: 1, time: '' });
-    const badge = card.querySelector('#status-badge-pending');
-    badge.outerHTML = `
-                <span id="status-badge-pending" class="badge bg-secondary bg-opacity-10 text-secondary border border-secondary border-opacity-10 fw-normal d-flex align-items-center gap-1 processing-badge" style="width: fit-content;">
-                    <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true" style="width: 0.7rem; height: 0.7rem;"></span>
-                    processing...
-                </span>`;
-    const elapsed = card.querySelector('.task-elapsed');
-    elapsed.dataset.taskStatus = 'PROCESSING';
-    elapsed.dataset.startedAt = new Date().toISOString();
-    elapsed.dataset.finishedAt = '';
-    card.querySelectorAll('button, input').forEach(control => { control.disabled = true; });
-    return card;
-}
+// base 版面在工作開始、完成時呼叫：只更新清單，保留上方已選好的檔案。
+window.refreshTaskList = async function () {
+    // 詳細視窗開著時先不動，等關閉後再更新。
+    const open = detailModals.querySelector('.modal.show');
+    if (open) {
+        open.addEventListener('hidden.bs.modal', window.refreshTaskList, { once: true });
+        return;
+    }
+    try {
+        const response = await fetch('/api/mapping/history');
+        if (response.ok) renderHistory(await response.json());
+    } catch (e) { console.error('Refresh Error:', e); }
+};
 
 async function runMapping() {
     const form = document.getElementById('MappingForm');
     const submitBtn = document.querySelector("#MappingForm button[type='submit']");
-    const originalText = submitBtn.innerHTML;
-    const oldId = form.querySelector('select[name="old_pdf_id"]').value;
-    const newId = form.querySelector('select[name="new_pdf_id"]').value;
     submitBtn.disabled = true;
-    // Rust 比對為同步執行：先顯示與 Flask 相同的 processing 紀錄，完成後重新整理。
-    const pending = processingCard(form);
-    if (mappingList.querySelector('.text-center.py-5')) mappingList.replaceChildren();
-    mappingList.prepend(pending);
-    refreshTaskElapsedTimes();
+    // 送出後加入排隊，不必等前一筆做完。
     try {
         const res = await fetch('/api/mapping/records', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ old_id: oldId, new_id: newId })
+            body: JSON.stringify({
+                old_id: form.querySelector('select[name="old_pdf_id"]').value,
+                new_id: form.querySelector('select[name="new_pdf_id"]').value
+            })
         });
-        const data = await readJson(res);
+        const text = await res.text();
         if (res.ok) {
-            addNotif('success', '文件版本比對已成功完成');
-            location.reload();
+            form.reset();
+            await trackTask('mapping', JSON.parse(text).id);
         } else {
-            pending.remove();
-            addNotif('error', '文件版本比對失敗');
-            Swal.fire({ icon: 'error', title: '比對失敗', text: data.message });
-            resetButton(submitBtn, originalText);
+            Swal.fire({ icon: 'error', title: '比對失敗', text: text || `伺服器錯誤 (${res.status})` });
         }
     } catch (e) {
         console.error('Mapping Error:', e);
-        pending.remove();
         Swal.fire({ icon: 'error', title: '系統錯誤', text: '逾時或連線中斷' });
-        resetButton(submitBtn, originalText);
+    } finally {
+        submitBtn.disabled = false;
     }
-}
-
-function resetButton(btn, originalText) {
-    btn.innerHTML = originalText;
-    btn.disabled = false;
 }
 
 async function deleteMappingRecord(recordId) {
