@@ -25,7 +25,14 @@ if ($hostName) {
     catch { Show-Result $false "https://$hostName" $_.Exception.Message }
     if (-not (Test-Setting "NOTEBOOK_RUST_COOKIE_SECURE")) { Write-Host "[提醒] 已使用 HTTPS，請把 NOTEBOOK_RUST_COOKIE_SECURE 設為 true" -ForegroundColor Yellow }
 }
-else { Write-Host "[略過] HTTPS：.env 沒有填寫 PUBLIC_HOST_NAME" -ForegroundColor Yellow }
+elseif (Get-Setting "PUBLIC_HTTP_PORT") {
+    $port = Get-Setting "PUBLIC_HTTP_PORT"
+    $ok = $false
+    try { $ok = (Invoke-RestMethod -Uri "http://127.0.0.1:$port/health" -TimeoutSec 15).status -eq "ok" } catch { }
+    Show-Result $ok "對外網站（http，連接埠 $port）" "IIS 沒有正常轉送，請執行 deploy\configure-iis.ps1"
+    Show-Result (-not (Test-Setting "NOTEBOOK_RUST_COOKIE_SECURE")) "登入設定" "使用 http 時，NOTEBOOK_RUST_COOKIE_SECURE 要設為 false"
+}
+else { Write-Host "[略過] 對外網站：.env 沒有填寫 PUBLIC_HOST_NAME 或 PUBLIC_HTTP_PORT" -ForegroundColor Yellow }
 
 if (Test-Setting "ENABLE_SCHEDULER") {
     $backup = Get-Setting "DB_BACKUP_PATH" "backups/NotebookRust.bak"
