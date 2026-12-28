@@ -23,6 +23,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let json = (a[5] != "-").then(|| Path::new(&a[5]));
             let s = note_transfer::transfer_note(Path::new(&a[2]), Path::new(&a[3]), Path::new(&a[4]), json, Path::new(&a[6]))?;
             println!("{} {}", s.copied, s.relocated);
+            for n in &s.unsure { println!("unsure: page {} -> {} {} {}", n.page, n.new_page, n.kind, n.text); }
         }
         _ => return Err("usage: note_transfer_cli meta|transfer ...".into()),
     }

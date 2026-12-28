@@ -25,6 +25,28 @@ function resultState(row) {
     return 'DONE';
 }
 
+const NOTE_KINDS = {
+    Highlight: '螢光標記', Underline: '底線', Squiggly: '波浪底線', StrikeOut: '刪除線', FreeText: '文字方塊', Text: '便利貼',
+    Square: '方框', Circle: '圓框', Line: '線條', PolyLine: '折線', Polygon: '多邊形', Ink: '手寫', Stamp: '圖章', FileAttachment: '附加檔案'
+};
+
+// 找不到原文、只能先放在推算位置的筆記；較早的紀錄沒有這項資料，就不顯示。
+function unsureNotes(row) {
+    if (!row.unsure?.length) return null;
+    const box = el('details', 'alert alert-warning small py-2 px-3 mt-3 mb-0');
+    box.dataset.record = row.id;
+    box.append(el('summary', 'fw-bold', `有 ${row.unsure.length} 個筆記找不到原文，請確認位置`));
+    box.append(el('div', 'mt-2', '新版找不到這些筆記原本的文字，可能已經改寫或刪除。筆記先放在推算的頁面，位置與舊版相同，現在標到的內容可能不對。'));
+    const list = el('ul', 'mb-0 mt-1 ps-3 overflow-auto text-break');
+    list.style.maxHeight = '240px';
+    for (const note of row.unsure) {
+        const kind = NOTE_KINDS[note.kind] || '筆記';
+        list.append(el('li', '', `舊版第 ${note.page} 頁 → 新版第 ${note.new_page} 頁，${kind}${note.text ? `：「${note.text}」` : ''}`));
+    }
+    box.append(list);
+    return box;
+}
+
 function sortRecords(records) {
     const text = (v) => String(v ?? '');
     if (sortKey === 'SourceFileName') return records.slice().sort((a, b) => text(a.name).localeCompare(text(b.name), 'zh-Hant'));
@@ -89,6 +111,8 @@ function buildCard(row) {
         statusHolder
     );
     info.append(titleRow, details);
+    const unsure = state === 'DONE' && unsureNotes(row);
+    if (unsure) info.append(unsure);
 
     const actions = el('div', 'd-flex gap-2 ms-md-auto flex-shrink-0 mt-3 mt-md-0 border-start-md ps-md-2');
     const download = el('a', 'btn btn-sm btn-outline-dark px-3' + (state === 'DONE' ? '' : ' disabled'), '下載');
@@ -108,6 +132,7 @@ function buildCard(row) {
 
 function renderHistory(records) {
     const checked = new Set([...document.querySelectorAll('.doc-checkbox:checked')].map(box => box.value));
+    const opened = new Set([...document.querySelectorAll('details[open][data-record]')].map(box => box.dataset.record));
     transferList.replaceChildren();
     if (!records.length) {
         const empty = el('div', 'col-12 text-center py-5');
@@ -117,6 +142,7 @@ function renderHistory(records) {
     }
     for (const row of sortRecords(records)) transferList.append(buildCard(row));
     for (const box of document.querySelectorAll('.doc-checkbox')) box.checked = checked.has(box.value);
+    for (const box of document.querySelectorAll('details[data-record]')) box.open = opened.has(box.dataset.record);
     refreshTaskElapsedTimes();
 }
 

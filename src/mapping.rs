@@ -1,22 +1,16 @@
-//! Version mapping: a step-by-step port of `modules/mapping/mapping.py` and
-//! `blank_pages.py` from Notebook-Flask.
+//! Version mapping, equivalent to `UseMapping` in Notebook-Flask's
+//! `modules/mapping/mapping.py`. Its CSV drives the note transfer.
 //!
-//! * Page body text follows PyMuPDF `page.get_text("text", clip=...)` with the
-//!   10 % header/footer clip.
-//! * TOC lines follow `pdfplumber` `page.extract_text()` (word and line
-//!   clustering with 3 pt tolerances), rebuilt on MuPDF glyph positions.
-//! * TOC matching uses rapidfuzz `extractOne` / `fuzz.ratio` semantics.
-//! * Similarity is scikit-learn TF-IDF + cosine, aligned by the original DP.
+//! The pages are paired by [`diff::match_pages`], as on the difference page:
+//! in order, one to one, and only when their text is alike. The table of
+//! contents is not used on purpose. Lines of ordinary tables can look like its
+//! entries, which used to send whole chapters to a single page.
 //!
-//! One deliberate, documented deviation: when several TOC rows share a new
-//! start page, the original sorts them with numpy's unstable quicksort, so its
-//! result depends on the CPU's SIMD sort. Here the order is deterministic (see
-//! [`fix_new_end_pages`]); it reproduces the original output on the sample
-//! handbooks.
-use crate::{legacy_align, legacy_tfidf, py_unicode, pyset::PySet};
+//! [`PdfText`] also offers text like `pdfplumber`'s `page.extract_text()`
+//! (word and line clustering with 3 pt tolerances) for the document outline.
+use crate::{diff, py_unicode};
 use mupdf::{Document, Font, Point, Quad, TextCharFlags, TextPageFlags, text_page::{TextBlockType, TextLine, TextChar}};
-use regex::Regex;
-use std::{collections::{BTreeMap, HashMap, HashSet}, error::Error, path::Path, sync::OnceLock};
+use std::{collections::{BTreeMap, HashMap}, error::Error, path::Path};
 
 #[derive(Clone, Debug)]
 pub struct ExtractedPage {
@@ -26,7 +20,7 @@ pub struct ExtractedPage {
 }
 
 /// An opened PDF: body text of every page, plus pdfplumber-style text
-/// computed on demand for the pages the TOC step reads.
+/// computed on demand.
 pub struct PdfText {
     pub pages: Vec<ExtractedPage>,
     document: Document,
@@ -53,37 +47,6 @@ impl PdfText {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TocStatus { Matched, Modified, Deleted, Added }
-
-impl TocStatus {
-    pub fn as_str(self) -> &'static str {
-        match self { TocStatus::Matched => "Matched", TocStatus::Modified => "Modified", TocStatus::Deleted => "Deleted", TocStatus::Added => "Added" }
-    }
-    fn is_match(self) -> bool { matches!(self, TocStatus::Matched | TocStatus::Modified) }
-}
-
-/// One row of the original `df_toc`.
-#[derive(Clone, Debug)]
-pub struct TocRow {
-    pub old_title: Option<String>,
-    pub new_title: Option<String>,
-    pub similarity: Option<f64>,
-    pub status: TocStatus,
-    pub old_start: Option<i64>,
-    pub old_end: Option<i64>,
-    pub new_start: Option<i64>,
-    pub new_end: Option<i64>,
-}
-
-#[derive(Clone, Debug)]
-pub struct PageMatch {
-    pub old_page: usize,
-    pub new_page: usize,
-    pub similarity: f64,
-    pub mode: String,
-}
-
 /// One row of the mapping CSV written by `UseMapping`.
 #[derive(Clone, Debug)]
 pub struct MappingRow {
@@ -100,7 +63,6 @@ pub const MODE_BLANK_INSERTED: &str = "Blank Page Inserted";
 pub const MODE_UNMATCHED: &str = "Unmatched";
 
 pub struct MappingResult {
-    pub toc: Vec<TocRow>,
     pub old_total: usize,
     pub new_total: usize,
     pub rows: Vec<MappingRow>,
@@ -339,200 +301,6 @@ fn word_of(chars: Vec<PChar>) -> (f64, Vec<PChar>) {
     (chars.iter().map(|c| c.top).fold(f64::INFINITY, f64::min), chars)
 }
 
-// ----------------------------------------------------------------- TOC
-
-fn toc_regex() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        let s = py_unicode::regex_class(py_unicode::PY_SPACE);
-        let d = py_unicode::regex_class(py_unicode::PY_DIGIT);
-        Regex::new(&format!(r"(?m)^(.*?)[{s}]+([{d}]+)$")).expect("TOC pattern")
-    })
-}
-
-fn py_int(digits: &str) -> i64 {
-    let mut value: i64 = 0;
-    for c in digits.chars() {
-        let d = py_unicode::digit_value(c).unwrap_or(0) as i64;
-        value = value.saturating_mul(10).saturating_add(d);
-    }
-    value.min(i64::MAX / 4)
-}
-
-/// `_extract_toc` of the original with `toc_pages="auto"`, `offset_input="auto"`.
-fn extract_toc(pdf: &PdfText) -> Vec<(String, i64)> {
-    let re = toc_regex();
-    let total = pdf.len();
-    let toc_pages: Vec<usize> = (0..total.min(15)).filter(|&i| re.captures_iter(&pdf.plumber(i)).count() > 3).map(|i| i + 1).collect();
-    let mut raw: Vec<(String, i64)> = Vec::new();
-    for &p in &toc_pages {
-        let text = pdf.plumber(p - 1);
-        for caps in re.captures_iter(&text) {
-            let title = caps[1].trim_end_matches(|c: char| c == '.' || c == '．' || c == '。' || py_unicode::is_space(c));
-            let title = py_unicode::strip(title);
-            if title.chars().count() > 1 { raw.push((title.to_owned(), py_int(&caps[2]))); }
-        }
-    }
-    if !raw.is_empty() {
-        let first = toc_pages.last().copied().unwrap_or(0);
-        let mut offsets = Vec::new();
-        for (title, page_ref) in raw.iter().take(5) {
-            if let Some(i) = (first..total).find(|&i| pdf.plumber(i).contains(title.as_str())) {
-                offsets.push((i + 1) as i64 - page_ref);
-            }
-        }
-        // max(set(offsets), key=offsets.count): first maximum in CPython set order
-        let mut offset = 0i64;
-        let mut best_count = 0usize;
-        for candidate in PySet::from_iter_values(offsets.iter().copied()).iter() {
-            let count = offsets.iter().filter(|o| **o == candidate).count();
-            if count > best_count { best_count = count; offset = candidate; }
-        }
-        for (_, page_ref) in &mut raw { *page_ref += offset; }
-    }
-    raw
-}
-
-/// `re.sub(r"^\d+(\.\d+)*\s*", "", text).strip()`
-fn clean_title(text: &str) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    let mut i = 0;
-    while i < chars.len() && py_unicode::is_digit(chars[i]) { i += 1; }
-    if i == 0 { return py_unicode::strip(text).to_owned(); }
-    loop {
-        if i + 1 < chars.len() && chars[i] == '.' && py_unicode::is_digit(chars[i + 1]) {
-            i += 1;
-            while i < chars.len() && py_unicode::is_digit(chars[i]) { i += 1; }
-        } else { break; }
-    }
-    while i < chars.len() && py_unicode::is_space(chars[i]) { i += 1; }
-    py_unicode::strip(&chars[i..].iter().collect::<String>()).to_owned()
-}
-
-/// rapidfuzz `fuzz.ratio` (normalised Indel similarity × 100).
-pub fn ratio(a: &str, b: &str) -> f64 {
-    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
-    let maximum = a.len() + b.len();
-    let mut previous = vec![0usize; b.len() + 1];
-    for ca in &a {
-        let mut current = vec![0usize; b.len() + 1];
-        for (j, cb) in b.iter().enumerate() {
-            current[j + 1] = if ca == cb { previous[j] + 1 } else { current[j].max(previous[j + 1]) };
-        }
-        previous = current;
-    }
-    let distance = maximum - 2 * previous[b.len()];
-    let norm_dist = if maximum > 0 { distance as f64 / maximum as f64 } else { 0.0 };
-    (1.0 - norm_dist) * 100.0
-}
-
-/// rapidfuzz `process.extractOne(query, choices, scorer=fuzz.ratio)`: index and score.
-fn extract_one(query: &str, choices: &[String]) -> Option<(usize, f64)> {
-    let mut best: Option<(usize, f64)> = None;
-    for (i, choice) in choices.iter().enumerate() {
-        let score = if query.is_empty() { 0.0 } else { ratio(query, choice) };
-        if best.is_none_or(|(_, s)| score > s) { best = Some((i, score)); }
-        if score == 100.0 { break; }
-    }
-    best
-}
-
-pub fn toc_mapping(old_pdf: &PdfText, new_pdf: &PdfText) -> (Vec<TocRow>, usize, usize) {
-    let old_raw = extract_toc(old_pdf);
-    let new_raw = extract_toc(new_pdf);
-    let old_total = old_pdf.len();
-    let new_total = new_pdf.len();
-    let old_titles: Vec<String> = old_raw.iter().map(|(t, _)| clean_title(t)).collect();
-    let new_titles: Vec<String> = new_raw.iter().map(|(t, _)| clean_title(t)).collect();
-    let mut rows = Vec::new();
-    let mut matched_new: HashSet<String> = HashSet::new();
-    for (i, item) in old_titles.iter().enumerate() {
-        let old_start = old_raw[i].1;
-        let old_end = old_raw.get(i + 1).map_or(old_total as i64, |(_, p)| p - 1);
-        let (mut matched, mut score, mut status) = (None, 0.0, TocStatus::Deleted);
-        if let Some((idx, s)) = extract_one(item, &new_titles) {
-            if s == 100.0 { matched = Some(idx); score = s; status = TocStatus::Matched; }
-            else if s > 70.0 { matched = Some(idx); score = s; status = TocStatus::Modified; }
-        }
-        let (mut new_title, mut new_start, mut new_end) = (None, None, None);
-        if let Some(idx) = matched {
-            let title = new_titles[idx].clone();
-            matched_new.insert(title.clone());
-            if !title.is_empty() {
-                // new_titles.index(match): the first occurrence of that title
-                let first = new_titles.iter().position(|t| *t == title).unwrap_or(idx);
-                new_start = Some(new_raw[first].1);
-                new_end = Some(new_raw.get(first + 1).map_or(new_total as i64, |(_, p)| p - 1));
-            }
-            new_title = Some(title);
-        }
-        rows.push(TocRow { old_title: Some(item.clone()), new_title, similarity: Some(score), status,
-            old_start: Some(old_start), old_end: Some(old_end), new_start, new_end });
-    }
-    for (i, item) in new_titles.iter().enumerate() {
-        if matched_new.contains(item) { continue; }
-        rows.push(TocRow { old_title: None, new_title: Some(item.clone()), similarity: None, status: TocStatus::Added,
-            old_start: None, old_end: None, new_start: Some(new_raw[i].1),
-            new_end: Some(new_raw.get(i + 1).map_or(new_total as i64, |(_, p)| p - 1)) });
-    }
-    fix_new_end_pages(&mut rows, new_total as i64);
-    (rows, old_total, new_total)
-}
-
-/// "修正已匹配章節的 New_End_Page": each matched section ends where the next
-/// one (ordered by new start page) begins.
-///
-/// The original orders rows with equal start pages by numpy's unstable
-/// quicksort, which differs between CPUs. Here ties keep TOC order, except that
-/// a heading repeated word for word in a later chapter (which the original
-/// points at the *first* matching new heading) is ordered before the first
-/// occurrence, so it does not take that chapter's page range.
-fn fix_new_end_pages(rows: &mut [TocRow], new_total: i64) {
-    let mut seen: HashSet<(Option<String>, Option<String>)> = HashSet::new();
-    let mut order: Vec<(i64, u8, usize)> = Vec::new();
-    for (i, row) in rows.iter().enumerate() {
-        if !row.status.is_match() { continue; }
-        let Some(start) = row.new_start else { continue };
-        let repeat = !seen.insert((row.old_title.clone(), row.new_title.clone()));
-        order.push((start, if repeat { 0 } else { 1 }, i));
-    }
-    order.sort_by_key(|&(start, rank, _)| (start, rank));
-    for k in 0..order.len() {
-        let end = order.get(k + 1).map_or(new_total, |&(start, _, _)| start - 1);
-        rows[order[k].2].new_end = Some(end);
-    }
-}
-
-// -------------------------------------------------------------- alignment
-
-/// `dp_align` of the original. `old_pages` / `new_pages` hold content pages only.
-pub fn align_pages(old_pages: &[ExtractedPage], new_pages: &[ExtractedPage], toc_rows: &[TocRow]) -> Result<Vec<PageMatch>, Box<dyn Error>> {
-    if old_pages.is_empty() || new_pages.is_empty() { return Ok(Vec::new()); }
-    let old_docs: Vec<&str> = old_pages.iter().map(|p| p.content.as_str()).collect();
-    let new_docs: Vec<&str> = new_pages.iter().map(|p| p.content.as_str()).collect();
-    let mut scores = legacy_tfidf::cosine_matrix(&old_docs, &new_docs);
-    let section_of = |page: usize| toc_rows.iter().find(|r| r.status.is_match()
-        && r.old_start.is_some_and(|s| s <= page as i64) && r.old_end.is_some_and(|e| e >= page as i64));
-    for (i, old) in old_pages.iter().enumerate() {
-        if let Some(row) = section_of(old.page) {
-            let (ns, ne) = (row.new_start.unwrap_or(0), row.new_end.unwrap_or(0));
-            for (j, new) in new_pages.iter().enumerate() {
-                if !(ns <= new.page as i64 && new.page as i64 <= ne) { scores[i][j] -= 5.0; }
-            }
-        }
-    }
-    let path = legacy_align::align(&scores)?;
-    Ok(old_pages.iter().enumerate().map(|(i, old)| PageMatch {
-        old_page: old.page,
-        new_page: new_pages[path[i]].page,
-        similarity: py_round4(scores[i][path[i]]),
-        mode: match section_of(old.page) {
-            Some(row) => format!("Local (TOC: {})", row.new_title.as_deref().unwrap_or("")),
-            None => "Global".to_owned(),
-        },
-    }).collect())
-}
-
 /// Python `round(x, 4)`.
 pub fn py_round4(x: f64) -> f64 { format!("{x:.4}").parse().unwrap_or(x) }
 
@@ -541,25 +309,19 @@ pub fn py_float_repr(x: f64) -> String { format!("{x:?}") }
 
 // ------------------------------------------------------------ UseMapping
 
-/// `UseMapping` without writing files: TOC, alignment, blank pages and the CSV rows.
+/// `UseMapping` without writing files: page pairs, blank pages and the CSV rows.
 pub fn use_mapping(old_path: &Path, new_path: &Path) -> Result<MappingResult, Box<dyn Error>> {
-    let old_pdf = PdfText::open(old_path)?;
-    let new_pdf = PdfText::open(new_path)?;
-    use_mapping_pdfs(&old_pdf, &new_pdf)
+    Ok(mapping_rows(&diff::match_pages(old_path, new_path)?))
 }
 
-pub fn use_mapping_pdfs(old_pdf: &PdfText, new_pdf: &PdfText) -> Result<MappingResult, Box<dyn Error>> {
-    let (toc, old_total, new_total) = toc_mapping(old_pdf, new_pdf);
-    let (old_pages, new_pages) = (&old_pdf.pages, &new_pdf.pages);
-    let old_content: Vec<ExtractedPage> = old_pages.iter().filter(|p| !p.content.is_empty()).cloned().collect();
-    let new_content: Vec<ExtractedPage> = new_pages.iter().filter(|p| !p.content.is_empty()).cloned().collect();
-    let old_blanks: Vec<i64> = old_pages.iter().filter(|p| p.content.is_empty()).map(|p| p.page as i64).collect();
-    let new_blanks: Vec<i64> = new_pages.iter().filter(|p| p.content.is_empty()).map(|p| p.page as i64).collect();
-    let matches = align_pages(&old_content, &new_content, &toc)?;
-    let mapping: Vec<(i64, i64)> = matches.iter().map(|m| (m.old_page as i64, m.new_page as i64)).collect();
+fn mapping_rows(matching: &diff::Matching) -> MappingResult {
+    let (old_total, new_total) = (matching.old_blank.len(), matching.new_blank.len());
+    let blanks = |pages: &[bool]| (1..).zip(pages).filter(|(_, blank)| **blank).map(|(page, _)| page).collect::<Vec<i64>>();
+    let (old_blanks, new_blanks) = (blanks(&matching.old_blank), blanks(&matching.new_blank));
+    let mapping: Vec<(i64, i64)> = matching.pairs.iter().map(|&(old, new, _)| (old as i64 + 1, new as i64 + 1)).collect();
     let (blank_matches, inserts, shifts) = crate::plan_blank_pages(&old_blanks, &new_blanks, &mapping, new_total as i64);
     let shift: HashMap<i64, i64> = shifts.into_iter().collect();
-    let content: HashMap<usize, &PageMatch> = matches.iter().map(|m| (m.old_page, m)).collect();
+    let content: HashMap<usize, (i64, f64)> = matching.pairs.iter().map(|&(old, new, score)| (old + 1, (new as i64 + 1, py_round4(score)))).collect();
     let blank_match: HashMap<i64, i64> = blank_matches.into_iter().collect();
     let blank_insert: BTreeMap<i64, i64> = inserts.iter().copied().collect();
     let mut positions: Vec<i64> = inserts.iter().map(|(_, after)| *after).collect();
@@ -568,11 +330,11 @@ pub fn use_mapping_pdfs(old_pdf: &PdfText, new_pdf: &PdfText) -> Result<MappingR
     let mut inserted_pages = Vec::new();
     for old_page in 1..=old_total {
         let key = old_page as i64;
-        if let Some(m) = content.get(&old_page) {
-            let adjusted = shift.get(&(m.new_page as i64)).copied().unwrap_or(m.new_page as i64);
-            let sim = m.similarity;
-            let confidence = if sim >= 0.8 { "High" } else if sim >= 0.5 { "Medium" } else { "Low" };
-            rows.push(MappingRow { old_page, new_page: Some(adjusted as usize), similarity: sim, mode: m.mode.clone(), confidence, note: "" });
+        if let Some(&(page, similarity)) = content.get(&old_page) {
+            let adjusted = shift.get(&page).copied().unwrap_or(page);
+            let confidence = if similarity >= 0.8 { "High" } else if similarity >= 0.5 { "Medium" } else { "Low" };
+            let note = if confidence == "High" { "" } else { "請核對跨頁內容" };
+            rows.push(MappingRow { old_page, new_page: Some(adjusted as usize), similarity, mode: "Global".into(), confidence, note });
         } else if let Some(page) = blank_match.get(&key) {
             let adjusted = shift.get(page).copied().unwrap_or(*page);
             rows.push(MappingRow { old_page, new_page: Some(adjusted as usize), similarity: 1.0, mode: MODE_BLANK_MATCH.into(), confidence: "High", note: "Blank Page" });
@@ -583,10 +345,10 @@ pub fn use_mapping_pdfs(old_pdf: &PdfText, new_pdf: &PdfText) -> Result<MappingR
             inserted_pages.push(adjusted);
             rows.push(MappingRow { old_page, new_page: Some(adjusted), similarity: 1.0, mode: MODE_BLANK_INSERTED.into(), confidence: "High", note: "Blank Page Added" });
         } else {
-            rows.push(MappingRow { old_page, new_page: None, similarity: 0.0, mode: MODE_UNMATCHED.into(), confidence: "Low", note: "" });
+            rows.push(MappingRow { old_page, new_page: None, similarity: 0.0, mode: MODE_UNMATCHED.into(), confidence: "Low", note: "未可靠配對，請人工確認" });
         }
     }
-    Ok(MappingResult { toc, old_total, new_total, rows, inserted_pages })
+    MappingResult { old_total, new_total, rows, inserted_pages }
 }
 
 /// Write the rows like `result_df.to_csv(output_csv, index=False, encoding="utf-8-sig")`.
@@ -608,17 +370,21 @@ pub fn write_mapping_csv(path: &Path, rows: &[MappingRow]) -> Result<(), Box<dyn
 mod tests {
     use super::*;
     #[test]
-    fn title_cleaning_follows_the_original_regex() {
-        assert_eq!(clean_title("1.2.3 前言"), "前言");
-        assert_eq!(clean_title("12前言"), "前言");
-        assert_eq!(clean_title("1. 前言"), ". 前言");
-        assert_eq!(clean_title(" 前言 "), "前言");
-    }
-    #[test]
-    fn ratio_matches_rapidfuzz() {
-        assert_eq!(ratio("abcdefghij", "abcdefgxyz"), (1.0 - 6.0 / 20.0) * 100.0);
-        assert_eq!(extract_one("", &["".into(), "a".into()]), Some((0, 0.0)));
-        assert_eq!(extract_one("ab", &[]), None);
+    fn rows_cover_paired_blank_and_unmatched_pages() {
+        let result = mapping_rows(&diff::Matching {
+            pairs: vec![(0, 0, 0.95), (2, 1, 0.61), (4, 3, 1.0)],
+            old_blank: vec![false, true, false, false, false],
+            new_blank: vec![false; 4],
+        });
+        let rows: Vec<_> = result.rows.iter().map(|r| (r.old_page, r.new_page, r.mode.as_str(), r.confidence, r.note)).collect();
+        assert_eq!(rows, vec![
+            (1, Some(1), "Global", "High", ""),
+            (2, Some(2), MODE_BLANK_INSERTED, "High", "Blank Page Added"),
+            (3, Some(3), "Global", "Medium", "請核對跨頁內容"),
+            (4, None, MODE_UNMATCHED, "Low", "未可靠配對，請人工確認"),
+            (5, Some(5), "Global", "High", ""),
+        ]);
+        assert_eq!(result.inserted_pages, vec![2]);
     }
     #[test]
     fn floats_print_like_python() {

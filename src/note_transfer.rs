@@ -11,8 +11,11 @@ use std::{error::Error, path::Path};
 
 type Res<T> = Result<T, Box<dyn Error>>;
 
-/// `get_blanks(pdf_path)`: one-based pages with no text between the top and
-/// bottom 10%.
+/// One-based pages with no text between the top and bottom 10%.
+///
+/// These are compared with [`get_pdf_blank_pages`] of the annotated PDF, so a
+/// page with only a picture counts here, unlike in `mapping`. Left out, such a
+/// page would pass for a blank page the user added and shift all later notes.
 pub fn get_blanks(doc: &PyDoc) -> Vec<i64> {
     (0..doc.len()).filter(|&i| {
         let r = doc.rect(i);

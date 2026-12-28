@@ -535,6 +535,12 @@ impl PyDoc {
         out
     }
 
+    /// Whether `page.get_text("dict")` has a picture.
+    pub fn has_image(&self, i: usize) -> bool {
+        let page = self.dict_page(i);
+        page.blocks.iter().any(|b| !b.text && !fz_intersect_empty(&page.mediabox, &b.bbox))
+    }
+
     /// `page.get_drawings()`.
     pub fn drawings(&self, i: usize) -> Vec<mupdf::drawing::Drawing> { self.page(i).drawings().unwrap_or_default() }
 

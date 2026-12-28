@@ -391,7 +391,7 @@ mod tests {
     use super::{super::row, *};
 
     fn text(chars: &[Char]) -> String { chars.iter().map(|c| c.c).collect() }
-    fn pages(chars: Vec<Vec<Char>>) -> Pages { Pages { heights: vec![800.0; chars.len()], chars } }
+    fn pages(chars: Vec<Vec<Char>>) -> Pages { Pages { heights: vec![800.0; chars.len()], blank: chars.iter().map(Vec::is_empty).collect(), chars } }
 
     #[test]
     fn numbered_headers_are_left_out_of_both_versions() {

@@ -7,7 +7,15 @@
 //! annotation object itself is moved and edited, `/P` is re-pointed, and split
 //! squares / lines are shallow copies.
 //!
-//! Deliberate differences, none of which moves an annotation:
+//! Two rules go beyond the original, which drops every note of a page without
+//! a counterpart and may move a note to any similar text on a nearby page:
+//! * notes of unmatched pages are looked up by their text between the pages
+//!   that surround them ([`Migrator::find_unmatched`]); those not found keep
+//!   their position on the expected page and are listed in [`Summary::unsure`];
+//! * a note leaves its mapped page only for the same text
+//!   ([`Migrator::same_text`]), so a mark on a changed number keeps its cell.
+//!
+//! Other differences, none of which moves an annotation:
 //! * numbers are written through lopdf's `f32` reals (the original writes
 //!   `{:.4f}` text), so they can differ in the fifth decimal;
 //! * references to pages of the annotated PDF that pdfrw would copy along as
@@ -15,7 +23,7 @@
 //! * diff bookmarks are appended to the existing outline instead of PyMuPDF
 //!   rewriting the whole outline with `set_toc`.
 
-use crate::pyalgo::{codes3, has_cjk, isalnum, isdigit, median, no_ws, partial_ratio, partial_ratio_chars, plen, ratio, strip};
+use crate::pyalgo::{codes3, has_cjk, isalnum, isdigit, median, no_ws, partial_ratio, partial_ratio_chars, plen, ratio, ratio_chars, strip};
 use crate::pymu::{PyDoc, R};
 use lopdf::{Dictionary, Document, Object, ObjectId};
 use std::{cell::RefCell, collections::{HashMap, HashSet}, error::Error, path::Path, rc::Rc};
@@ -30,6 +38,10 @@ struct Entry { rect: R, dx: f64, dy: f64, target: usize, direct: bool }
 #[derive(Clone, Debug)]
 struct TextResult { quads: Vec<f64>, rect: [f64; 4], old_rect: [f64; 4] }
 
+/// Where a note of an unmatched page belongs: at its text, or moved along with
+/// the texts around it.
+enum Found { Text(TextResult), Nearby(f64, f64) }
+
 /// `find_precise_offset` result.
 #[derive(Clone, Copy, Debug)]
 struct Offset { dx: f64, dy: f64, target: Option<usize>, status: &'static str, count: i64 }
@@ -42,8 +54,13 @@ const MARKUP: [&[u8]; 4] = [b"Highlight", b"Underline", b"StrikeOut", b"Squiggly
 fn is_markup(s: &[u8]) -> bool { MARKUP.contains(&s) }
 
 /// Migration counts, for the web worker's report.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Summary { pub copied: usize, pub relocated: usize }
+#[derive(Clone, Debug, Default)]
+pub struct Summary { pub copied: usize, pub relocated: usize, pub unsure: Vec<Unsure> }
+
+/// A note whose text is not in the new PDF: its one-based old page and the new
+/// page it was put on, its subtype, and its own text or else the text it marks.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct Unsure { pub page: usize, pub new_page: usize, pub kind: String, pub text: String }
 
 // ------------------------------------------------------------------ sections
 
@@ -203,6 +220,27 @@ fn get_word_score(w: &(R, String), center: (f64, f64), annot_rect: &R) -> f64 {
     if plen(text) < 2 { dist += 1000.0; }
     if isdigit(text) { dist += 200.0; }
     dist
+}
+
+/// The rectangles of `/QuadPoints` on a page of the given height.
+fn quad_rects(points: &[f64], height: f64) -> Vec<R> {
+    points.chunks_exact(8).map(|q| {
+        let min = |i: usize| q.iter().skip(i).step_by(2).copied().fold(f64::INFINITY, f64::min);
+        let max = |i: usize| q.iter().skip(i).step_by(2).copied().fold(f64::NEG_INFINITY, f64::max);
+        R::new(min(0), height - max(1), max(0), height - min(1))
+    }).collect()
+}
+
+fn covered_by(r: &R, c: &R) -> bool { r.intersects(c) && r.and(c).area() / c.area().max(1.0) > 0.3 }
+
+/// How alike a marked text and the text found for it are (0-100), and whether
+/// that is enough to move the mark to another page. Numbers and short words
+/// turn up everywhere, so they must be equal and `context` must agree too.
+fn text_agrees(source: &[char], found: &[char], context: impl FnOnce() -> f64) -> Option<f64> {
+    if source.iter().filter(|c| c.is_alphabetic()).count() >= 6 {
+        return Some(ratio_chars(source, found)).filter(|score| *score >= 80.0);
+    }
+    (!source.is_empty() && source == found && context() >= 60.0).then_some(100.0)
 }
 
 /// `min(items, key=...)`: the first minimum.
@@ -391,21 +429,7 @@ impl<'a> Migrator<'a> {
     fn find_text_based_position(&self, old: Pg, new: Pg, old_rect_f: R, quadpoints: Option<&[f64]>) -> Option<TextResult> {
         let old_chars = Self::chars(old);
         let old_h = old.rect().height();
-        let mut quad_rects = Vec::new();
-        if let Some(pts) = quadpoints {
-            let mut i = 0;
-            while i < pts.len() {
-                if i + 7 < pts.len() {
-                    let xs = [pts[i], pts[i + 2], pts[i + 4], pts[i + 6]];
-                    let ys = [pts[i + 1], pts[i + 3], pts[i + 5], pts[i + 7]];
-                    let mn = |v: [f64; 4]| v.iter().copied().fold(f64::INFINITY, f64::min);
-                    let mx = |v: [f64; 4]| v.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-                    quad_rects.push(R::new(mn(xs), old_h - mx(ys), mx(xs), old_h - mn(ys)));
-                }
-                i += 8;
-            }
-        }
-        let covered_by = |r: &R, c: &R| r.intersects(c) && r.and(c).area() / c.area().max(1.0) > 0.3;
+        let quad_rects = quad_rects(quadpoints.unwrap_or(&[]), old_h);
         let covered: Vec<usize> = old_chars.iter().enumerate().filter(|(_, (c, _))| {
             if !quad_rects.is_empty() { quad_rects.iter().any(|q| covered_by(q, c)) } else { covered_by(&old_rect_f, c) }
         }).map(|(i, _)| i).collect();
@@ -655,6 +679,48 @@ impl<'a> Migrator<'a> {
         partial_ratio_chars(&ctx, &candidate)
     }
 
+    /// Letters and digits under a mark, whatever their width and case.
+    fn marked_text(p: Pg, rects: &[R]) -> Vec<char> {
+        Self::chars(p).iter().filter(|(r, _)| rects.iter().any(|q| covered_by(q, r)))
+            .filter_map(|(_, c)| crate::pyalgo::nfkc_lower_first(*c)).filter(|c| isalnum(*c)).collect()
+    }
+
+    /// The likeness of the marked text and the text `found` on another page,
+    /// `None` when it is a different text.
+    fn same_text(&self, old: Pg, old_rect: &R, quadpoints: Option<&[f64]>, new: Pg, found: &TextResult) -> Option<f64> {
+        let mut marked = quad_rects(quadpoints.unwrap_or(&[]), old.rect().height());
+        if marked.is_empty() { marked.push(*old_rect); }
+        let h = new.rect().height();
+        text_agrees(&Self::marked_text(old, &marked), &Self::marked_text(new, &quad_rects(&found.quads, h)), || {
+            let hit = R::new(found.rect[0], h - found.rect[3], found.rect[2], h - found.rect[1]);
+            Self::hit_context_score(new, &Self::local_context(old, old_rect, 16), &Self::row_context(old, old_rect), &hit)
+        })
+    }
+
+    /// Find a note of a page without a counterpart on the new `pages`, by the
+    /// text it marks or, when `marks_text` is not set or it marks none, by the
+    /// texts around it.
+    fn find_unmatched(&self, old_i: usize, pages: std::ops::RangeInclusive<usize>, rect: R, quadpoints: Option<&[f64]>, marks_text: bool) -> Option<(usize, Found)> {
+        let old = self.old_pg(old_i);
+        let pages = pages.filter(|&i| sections_match(&self.old_sections[old_i], &self.new_sections[i]));
+        let mut best: Option<(f64, usize, Found)> = None;
+        let by_text = marks_text && !Self::marked_text(old, &[rect]).is_empty();
+        for i in pages {
+            let new = self.new_pg(i);
+            let found = if by_text {
+                self.find_text_based_position(old, new, rect, quadpoints)
+                    .and_then(|t| Some((self.same_text(old, &rect, quadpoints, new, &t)? + self.context_score(old, &rect, i) / 100.0, Found::Text(t))))
+            } else {
+                let o = self.find_precise_offset(old, new, rect, &[], false, true);
+                (o.count >= 4).then_some((o.count as f64, Found::Nearby(o.dx, o.dy)))
+            };
+            if let Some((score, found)) = found {
+                if best.as_ref().is_none_or(|b| score > b.0) { best = Some((score, i, found)); }
+            }
+        }
+        best.map(|(_, i, found)| (i, found))
+    }
+
     fn find_best_text_match(&self, old_i: usize, mapped: i64, old_rect: R, quadpoints: Option<&[f64]>) -> (Option<TextResult>, Option<usize>) {
         let old = self.old_pg(old_i);
         let source_text: Vec<char> = strip(&self.old.text_clip(old_i, old_rect)).chars()
@@ -671,6 +737,7 @@ impl<'a> Migrator<'a> {
             let c = c as usize;
             if !sections_match(section, &self.new_sections[c]) { continue; }
             let Some(result) = self.find_text_based_position(old, self.new_pg(c), old_rect, quadpoints) else { continue };
+            if self.same_text(old, &old_rect, quadpoints, self.new_pg(c), &result).is_none() { continue; }
             let candidate = self.compact_text(c);
             let score = self.context_score(old, &old_rect, c) * 10.0 + partial_ratio_chars(&source_text, &candidate) - (offset.abs() as f64) * 1.5;
             if score > best.2 { best = (Some(result), Some(c), score); }
@@ -948,6 +1015,127 @@ pub fn read_mapping(path: &Path) -> Res<Vec<(i64, i64)>> {
     Ok(out)
 }
 
+/// The annotation `id` moved by `(dx, dy)`, or to the rectangle `found` for its text.
+fn moved(doc: &Document, id: ObjectId, sub: &[u8], r: &[f64; 4], (dx, dy): (f64, f64), found: Option<[f64; 4]>) -> Option<Dictionary> {
+    let mut d = doc.get_object(id).ok()?.as_dict().ok()?.clone();
+    if is_markup(sub) || sub == b"Line" {
+        for key in [&b"AP"[..], b"RD", b"IT"] { if truthy(doc, &d, key) { d.remove(key); } }
+    } else if sub == b"FreeText" && (dx.abs() > 0.1 || dy.abs() > 0.1) && truthy(doc, &d, b"AP") {
+        d.remove(b"AP");
+    }
+    d.set("Rect", arr4(&found.unwrap_or([r[0] + dx, r[1] - dy, r[2] + dx, r[3] - dy])));
+    if found.is_none() || !is_markup(sub) {
+        for key in [&b"QuadPoints"[..], b"Vertices", b"L"] {
+            if let Some(pts) = num_array(doc, &d, key) {
+                let shifted: Vec<f64> = pts.iter().enumerate().map(|(i, v)| if i % 2 == 0 { v + dx } else { v - dy }).collect();
+                d.set(key, arr4(&shifted));
+            }
+        }
+    }
+    if let Some(Object::Array(paths)) = dict_get(doc, &d, b"InkList").cloned() {
+        if !paths.is_empty() {
+            let ink: Vec<Object> = paths.iter().map(|p| {
+                let pts: Vec<f64> = resolve(doc, p).as_array().map(|a| a.iter().filter_map(|v| num(doc, v)).collect()).unwrap_or_default();
+                arr4(&pts.iter().enumerate().map(|(i, v)| if i % 2 == 0 { v + dx } else { v - dy }).collect::<Vec<_>>())
+            }).collect();
+            d.set("InkList", Object::Array(ink));
+        }
+    }
+    Some(d)
+}
+
+/// The rectangle of a note that marks the text of `t`.
+fn rect_on_text(sub: &[u8], r: &[f64; 4], t: &TextResult) -> [f64; 4] {
+    if !is_markup(sub) { return std::array::from_fn(|i| t.rect[i] + r[i] - t.old_rect[i]); }
+    let min = |i: usize| t.quads.iter().skip(i).step_by(2).copied().fold(f64::INFINITY, f64::min);
+    let max = |i: usize| t.quads.iter().skip(i).step_by(2).copied().fold(f64::NEG_INFINITY, f64::max);
+    [min(0), min(1), max(0), max(1)]
+}
+
+/// The subtype, rectangle and `/QuadPoints` of an annotation.
+fn info(doc: &Document, id: ObjectId) -> Option<(Vec<u8>, [f64; 4], Option<Vec<f64>>)> {
+    let d = doc.get_object(id).ok()?.as_dict().ok()?;
+    if !truthy(doc, d, b"Rect") { return None; }
+    let r = num_array(doc, d, b"Rect")?;
+    if r.len() < 4 { return None; }
+    let sub = dict_get(doc, d, b"Subtype").and_then(|o| o.as_name().ok()).unwrap_or(b"").to_vec();
+    Some((sub, [r[0], r[1], r[2], r[3]], num_array(doc, d, b"QuadPoints")))
+}
+
+/// Bullets of symbol fonts, which other fonts show as an empty box.
+fn is_symbol_glyph(c: char) -> bool { ('\u{e000}'..='\u{f8ff}').contains(&c) }
+
+/// The new page where the content of an unmatched old page would be, counted
+/// from the matched pages `(old, new)` before and after it.
+fn expected_page(page: usize, before: Option<(usize, usize)>, after: Option<(usize, usize)>, count: usize) -> usize {
+    let guess = match (before, after) {
+        (Some((old, new)), _) => new + (page - old),
+        (None, Some((old, new))) => new.saturating_sub(old - page),
+        (None, None) => page,
+    };
+    // Not past the next matched page, whose content comes later.
+    let last = after.map_or(count - 1, |(_, new)| new.saturating_sub(1).max(before.map_or(0, |b| b.1)));
+    guess.min(last)
+}
+
+/// Place the notes of the old pages that have no counterpart.
+fn place_unmatched(m: &Migrator, odoc: &mut Document, old_pages: &[ObjectId], mapping: &[(i64, i64)], placed: &mut Vec<(usize, Placed)>, summary: &mut Summary) -> Res<()> {
+    let mapped: std::collections::BTreeMap<usize, usize> = mapping.iter().filter(|(o, n)| *o >= 0 && (0..m.new.len() as i64).contains(n))
+        .map(|&(o, n)| (o as usize, n as usize)).collect();
+    for (oi, &page) in old_pages.iter().enumerate() {
+        if mapped.contains_key(&oi) { continue; }
+        let before = mapped.range(..oi).next_back().map(|(o, n)| (*o, *n));
+        let after = mapped.range(oi..).next().map(|(o, n)| (*o, *n));
+        let (from, to) = (before.map_or(0, |b| b.1), after.map_or(m.new.len() - 1, |a| a.1));
+        let expected = expected_page(oi, before, after, m.new.len());
+        let height = m.old.rect(oi).height();
+        // Popups and replies go where the note they belong to goes.
+        let mut followers = Vec::new();
+        let mut targets: HashMap<ObjectId, usize> = HashMap::new();
+        for id in page_annots(odoc, page) {
+            let d = odoc.get_object(id)?.as_dict()?;
+            let kind = dict_get(odoc, d, b"Subtype").and_then(|o| o.as_name().ok()).unwrap_or(b"").to_vec();
+            if let Some(owner) = [&b"IRT"[..], b"Parent"].iter().find_map(|key| d.get(key).ok()?.as_reference().ok()) { followers.push((id, owner)); continue; }
+            if [&b"Popup"[..], b"Link", b"Widget"].contains(&kind.as_slice()) { continue; }
+            let note = info(odoc, id).map(|(_, r, quads)| (r, R::new(r[0], height - r[3], r[2], height - r[1]), quads));
+            let marks_text = is_markup(&kind) || [&b"Square"[..], b"Circle", b"Redact"].contains(&kind.as_slice());
+            let place = note.as_ref().and_then(|(r, rect, quads)| {
+                let (target, found) = m.find_unmatched(oi, from..=to, *rect, quads.as_deref(), marks_text)?;
+                let d = match found {
+                    Found::Nearby(dx, dy) => moved(odoc, id, &kind, r, (dx, dy), None)?,
+                    Found::Text(t) => {
+                        let new_rect = rect_on_text(&kind, r, &t);
+                        let mut d = moved(odoc, id, &kind, r, (new_rect[0] - r[0], r[1] - new_rect[1]), Some(new_rect))?;
+                        if is_markup(&kind) { d.set("QuadPoints", arr4(&t.quads)); }
+                        d
+                    }
+                };
+                Some((target, d))
+            });
+            if let Some((target, d)) = place {
+                *odoc.get_object_mut(id)? = Object::Dictionary(d);
+                placed.push((target, Placed::Moved(id)));
+                targets.insert(id, target);
+                summary.relocated += 1;
+            } else {
+                placed.push((expected, Placed::Moved(id)));
+                targets.insert(id, expected);
+                let own = dict_get(odoc, odoc.get_object(id)?.as_dict()?, b"Contents").and_then(|o| lopdf::decode_text_string(o).ok()).unwrap_or_default();
+                let mut text = strip(&own).to_owned();
+                if text.is_empty() && marks_text {
+                    if let Some((_, rect, _)) = &note { text = no_ws(&m.old.text_clip(oi, *rect)); }
+                }
+                summary.unsure.push(Unsure { page: oi + 1, new_page: expected + 1, kind: String::from_utf8_lossy(&kind).into_owned(), text: text.chars().filter(|c| !is_symbol_glyph(*c)).take(60).collect() });
+            }
+            summary.copied += 1;
+        }
+        for (id, owner) in followers {
+            if let Some(&target) = targets.get(&owner) { placed.push((target, Placed::Moved(id))); }
+        }
+    }
+    Ok(())
+}
+
 /// `migrate_all_to_pdf(old_pdf, new_pdf, csv_mapping, output_pdf, diff_pages_str)`.
 pub fn migrate_all_to_pdf(old_pdf: &Path, new_pdf: &Path, csv_mapping: &Path, output_pdf: &Path, diff_pages: &[i64]) -> Res<Summary> {
     let mut odoc = Document::load(old_pdf)?;
@@ -981,14 +1169,6 @@ pub fn migrate_all_to_pdf(old_pdf: &Path, new_pdf: &Path, csv_mapping: &Path, ou
         let annots = page_annots(&mut odoc, old_pages[oi]);
         if annots.is_empty() { continue; }
         let old_h = old_text.rect(oi).height();
-        let info = |doc: &Document, id: ObjectId| -> Option<(Vec<u8>, [f64; 4], Option<Vec<f64>>)> {
-            let d = doc.get_object(id).ok()?.as_dict().ok()?;
-            if !truthy(doc, d, b"Rect") { return None; }
-            let r = num_array(doc, d, b"Rect")?;
-            if r.len() < 4 { return None; }
-            let sub = dict_get(doc, d, b"Subtype").and_then(|o| o.as_name().ok()).unwrap_or(b"").to_vec();
-            Some((sub, [r[0], r[1], r[2], r[3]], num_array(doc, d, b"QuadPoints")))
-        };
 
         // Stage 1: vote for the page the text marks agree on.
         let mut votes: Vec<(usize, usize, usize)> = Vec::new(); // (idx, weight, count)
@@ -1065,19 +1245,10 @@ pub fn migrate_all_to_pdf(old_pdf: &Path, new_pdf: &Path, csv_mapping: &Path, ou
                 let (res, matched) = m.find_best_text_match(oi, local as i64, old_rect_f, old_qp.as_deref());
                 if let Some(tr) = res {
                     target = matched.unwrap();
-                    let left = r[0] - tr.old_rect[0];
-                    let right = r[2] - tr.old_rect[2];
-                    let bottom = r[1] - tr.old_rect[1];
-                    let top = r[3] - tr.old_rect[3];
                     if is_markup(&sub) {
                         if let Ok(Object::Dictionary(d)) = odoc.get_object_mut(id) { d.set("QuadPoints", arr4(&tr.quads)); }
-                        let xs: Vec<f64> = tr.quads.iter().step_by(2).copied().collect();
-                        let ys: Vec<f64> = tr.quads.iter().skip(1).step_by(2).copied().collect();
-                        new_rect_annot = [xs.iter().copied().fold(f64::INFINITY, f64::min), ys.iter().copied().fold(f64::INFINITY, f64::min),
-                                          xs.iter().copied().fold(f64::NEG_INFINITY, f64::max), ys.iter().copied().fold(f64::NEG_INFINITY, f64::max)];
-                    } else {
-                        new_rect_annot = [tr.rect[0] + left, tr.rect[1] + bottom, tr.rect[2] + right, tr.rect[3] + top];
                     }
+                    new_rect_annot = rect_on_text(&sub, &r, &tr);
                     dx = new_rect_annot[0] - r[0];
                     dy = r[1] - new_rect_annot[1];
                     if sub == b"Square" && (r[2] - r[0]) < 50.0 {
@@ -1176,32 +1347,8 @@ pub fn migrate_all_to_pdf(old_pdf: &Path, new_pdf: &Path, csv_mapping: &Path, ou
             let direct = text_result.is_some() || status != GROUP;
             processed.push(Entry { rect: old_rect_f, dx, dy, target, direct });
 
-            let d = match odoc.get_object(id)?.as_dict() { Ok(d) => d.clone(), Err(_) => continue };
-            let mut d = d;
-            if is_markup(&sub) || sub == b"Line" {
-                for key in [&b"AP"[..], b"RD", b"IT"] { if truthy(&odoc, &d, key) { d.remove(key); } }
-            } else if sub == b"FreeText" && (dx.abs() > 0.1 || dy.abs() > 0.1) && truthy(&odoc, &d, b"AP") {
-                d.remove(b"AP");
-            }
-            let new_rect = if text_result.is_some() { new_rect_annot } else { [r[0] + dx, r[1] - dy, r[2] + dx, r[3] - dy] };
-            d.set("Rect", arr4(&new_rect));
-            if text_result.is_none() || !is_markup(&sub) {
-                for key in [&b"QuadPoints"[..], b"Vertices", b"L"] {
-                    if let Some(pts) = num_array(&odoc, &d, key) {
-                        let shifted: Vec<f64> = pts.iter().enumerate().map(|(i, v)| if i % 2 == 0 { v + dx } else { v - dy }).collect();
-                        d.set(key, arr4(&shifted));
-                    }
-                }
-            }
-            if let Some(Object::Array(paths)) = dict_get(&odoc, &d, b"InkList").cloned() {
-                if !paths.is_empty() {
-                    let ink: Vec<Object> = paths.iter().map(|p| {
-                        let pts: Vec<f64> = resolve(&odoc, p).as_array().map(|a| a.iter().filter_map(|v| num(&odoc, v)).collect()).unwrap_or_default();
-                        arr4(&pts.iter().enumerate().map(|(i, v)| if i % 2 == 0 { v + dx } else { v - dy }).collect::<Vec<_>>())
-                    }).collect();
-                    d.set("InkList", Object::Array(ink));
-                }
-            }
+            let found = text_result.is_some().then_some(new_rect_annot);
+            let Some(mut d) = moved(&odoc, id, &sub, &r, (dx, dy), found) else { continue };
             if !has_p { d.remove(b"P"); }
             *odoc.get_object_mut(id)? = Object::Dictionary(d);
             placed.push((target, Placed::Moved(id)));
@@ -1210,6 +1357,7 @@ pub fn migrate_all_to_pdf(old_pdf: &Path, new_pdf: &Path, csv_mapping: &Path, ou
         }
     }
 
+    place_unmatched(&m, &mut odoc, &old_pages, &mapping, &mut placed, &mut summary)?;
     write_output(&odoc, &mut ndoc, &old_pages, &new_pages, placed)?;
     add_diff_bookmarks(&mut ndoc, &new_pages, &new_text, diff_pages, &reverse);
     ndoc.save(output_pdf)?;
@@ -1330,5 +1478,39 @@ fn add_diff_bookmarks(doc: &mut Document, pages: &[ObjectId], text: &PyDoc, diff
         if let Some(l) = last { d.set("Last", Object::Reference(l)); }
         let count = d.get(b"Count").and_then(|c| c.as_i64()).unwrap_or(0);
         d.set("Count", Object::Integer(if count >= 0 { count + added } else { count - added }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mark_changes_page_only_for_the_same_text() {
+        let agrees = |a: &str, b: &str, context: f64| text_agrees(&a.chars().collect::<Vec<_>>(), &b.chars().collect::<Vec<_>>(), || context).is_some();
+        assert!(agrees("西濱快速公路曾文溪橋段新建工程", "西濱快速公路曾文溪橋段新建工程", 0.0));
+        assert!(!agrees("提升危險物品車輛運送安全管理", "主要機械設備及車輛使用情形", 100.0));
+        // A changed number must not go to another number, nor to the same number elsewhere.
+        assert!(!agrees("176224", "122766861246061811240557", 100.0));
+        assert!(!agrees("176224", "176224", 20.0));
+        assert!(agrees("176224", "176224", 90.0));
+        assert!(!agrees("", "", 100.0));
+    }
+
+    #[test]
+    fn unmatched_pages_are_expected_between_their_neighbours() {
+        assert_eq!(expected_page(22, Some((16, 16)), Some((23, 23)), 204), 22);
+        assert_eq!(expected_page(99, Some((96, 96)), Some((101, 97)), 204), 96);
+        assert_eq!(expected_page(89, Some((88, 88)), Some((90, 94)), 459), 89);
+        assert_eq!(expected_page(0, None, Some((2, 4)), 10), 2);
+        assert_eq!(expected_page(12, Some((9, 8)), None, 10), 9);
+        assert_eq!(expected_page(3, None, Some((5, 0)), 10), 0);
+    }
+
+    #[test]
+    fn quads_become_rectangles_from_the_top_of_the_page() {
+        let quads = quad_rects(&[10.0, 90.0, 30.0, 90.0, 10.0, 80.0, 30.0, 80.0], 100.0);
+        assert_eq!(quads, vec![R::new(10.0, 10.0, 30.0, 20.0)]);
+        assert!(quad_rects(&[1.0, 2.0], 100.0).is_empty());
     }
 }

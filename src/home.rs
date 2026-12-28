@@ -34,6 +34,9 @@ async fn home_data(state: AppState, headers: HeaderMap, limit: i32) -> Response 
             let id = r.get::<&str,_>("TransferID").unwrap_or("").to_owned();
             let result = task_queue::note_result(r.get("TaskStatus"), r.get("ResultName").unwrap_or("")).to_owned();
             let elapsed = r.get::<i64,_>("ElapsedMs").unwrap_or(0);
+            // Absent for transfers made before the notes to check were reported.
+            let unsure: serde_json::Value = std::fs::read(notebook_rust::paths::root().join("tasks/note").join(&id).join("unsure.json")).ok()
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
             let elapsed = if elapsed > 0 { elapsed } else {
                 let dir = notebook_rust::paths::root().join("tasks/note").join(&id);
                 let source_path = dir.join("source.pdf");
@@ -44,7 +47,7 @@ async fn home_data(state: AppState, headers: HeaderMap, limit: i32) -> Response 
                 let end = std::fs::metadata(dir.join(&result)).and_then(|m| m.modified());
                 match (start, end) { (Ok(a), Ok(b)) => b.duration_since(a).ok().map(|d| d.as_millis() as i64).unwrap_or(0), _ => 0 }
             };
-            serde_json::json!({"id":id, "name":r.get::<&str,_>("SourceFileName").unwrap_or(""), "result":result, "time":r.get::<&str,_>("Created").unwrap_or(""), "elapsed_ms":elapsed, "started_at":r.get::<&str,_>("Started"), "finished_at":r.get::<&str,_>("Finished"), "old":r.get::<&str,_>("OldV").unwrap_or(""), "new":r.get::<&str,_>("NewV").unwrap_or("")})
+            serde_json::json!({"id":id, "name":r.get::<&str,_>("SourceFileName").unwrap_or(""), "result":result, "unsure":unsure, "time":r.get::<&str,_>("Created").unwrap_or(""), "elapsed_ms":elapsed, "started_at":r.get::<&str,_>("Started"), "finished_at":r.get::<&str,_>("Finished"), "old":r.get::<&str,_>("OldV").unwrap_or(""), "new":r.get::<&str,_>("NewV").unwrap_or("")})
         }).collect();
         Ok::<_,String>(serde_json::json!({"documents":documents,"history":history}))
     }.await;

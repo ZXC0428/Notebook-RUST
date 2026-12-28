@@ -1,11 +1,13 @@
 //! Ordered one-to-one page pairs, with gaps for added and removed pages.
 
-use super::{characters, levenshtein::{ratio_ids, Encoder}, parallel, Char, Pairs};
+use super::{characters, levenshtein::{ratio_ids, Encoder}, parallel, Char};
+use crate::mapping::py_round4;
 
 const GAP: f64 = -0.3;
 
-/// Pair the pages whose text is alike. Pages without text are left out.
-pub fn align_pages(old: &[Vec<Char>], new: &[Vec<Char>]) -> Pairs {
+/// Pair the pages whose text is alike, as zero-based (old page, new page,
+/// similarity). Pages without text are left out.
+pub fn align_pages(old: &[Vec<Char>], new: &[Vec<Char>]) -> Vec<(usize, usize, f64)> {
     let mut encoder = Encoder::new();
     let mut encode = |pages: &[Vec<Char>]| pages.iter().enumerate().filter(|(_, chars)| !chars.is_empty())
         .map(|(page, chars)| (page, encoder.encode(&characters(chars)))).collect::<Vec<_>>();
@@ -15,7 +17,7 @@ pub fn align_pages(old: &[Vec<Char>], new: &[Vec<Char>]) -> Pairs {
         let mut table = vec![0; size];
         new.iter().map(|(_, text)| ratio_ids(&old[i].1, text, &mut table)).collect::<Vec<_>>()
     });
-    align(&scores, new.len()).into_iter().map(|(i, j)| (old[i].0, new[j].0)).collect()
+    align(&scores, new.len()).into_iter().map(|(i, j)| (old[i].0, new[j].0, scores[i][j])).collect()
 }
 
 fn align(scores: &[Vec<f64>], columns: usize) -> Vec<(usize, usize)> {
@@ -43,7 +45,7 @@ fn align(scores: &[Vec<f64>], columns: usize) -> Vec<(usize, usize)> {
             Move::Pair => {
                 i -= 1;
                 j -= 1;
-                if (scores[i][j] * 1e4).round_ties_even() / 1e4 >= 0.5 { pairs.push((i, j)); }
+                if py_round4(scores[i][j]) >= 0.5 { pairs.push((i, j)); }
             }
             Move::Old => i -= 1,
             Move::New => j -= 1,
@@ -62,7 +64,9 @@ mod tests {
         let page = |text: &str| row(text, 0.0, 0.0);
         let old = [page("甲乙丙丁戊己"), vec![], page("子丑寅卯辰巳")];
         let new = [page("甲乙丙丁戊己"), page("ABCDEFGH"), page("子丑寅卯辰午")];
-        assert_eq!(align_pages(&old, &new), vec![(0, 0), (2, 2)]);
+        let pairs = align_pages(&old, &new);
+        assert_eq!(pairs.iter().map(|p| (p.0, p.1)).collect::<Vec<_>>(), vec![(0, 0), (2, 2)]);
+        assert!(pairs[0].2 == 1.0 && (pairs[1].2 - 10.0 / 12.0).abs() < 1e-9);
         assert!(align_pages(&old, &[]).is_empty());
     }
 }

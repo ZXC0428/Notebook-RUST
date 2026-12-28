@@ -2,8 +2,8 @@
 //! Notebook-Flask's `modules/mapping/{text_content,page_layout,pdf_diff}.py`.
 //!
 //! [`compare`] writes everything the page needs: the difference report and one
-//! marked PDF per version. It is separate from `mapping`, whose CSV drives the
-//! note transfer.
+//! marked PDF per version. [`match_pages`] gives the same page pairs to
+//! `mapping`, whose CSV drives the note transfer.
 
 mod layout;
 pub mod levenshtein;
@@ -28,14 +28,16 @@ pub type Pairs = Vec<(usize, usize)>;
 
 type Res<T> = Result<T, Box<dyn Error>>;
 
-/// Characters of every page and the page heights.
-pub(crate) struct Pages { chars: Vec<Vec<Char>>, heights: Vec<f64> }
+/// Characters of every page, the page heights and whether nothing is on the page.
+pub(crate) struct Pages { chars: Vec<Vec<Char>>, heights: Vec<f64>, blank: Vec<bool> }
 
 fn read_pages(path: &Path) -> Result<Pages, String> {
     let doc = PyDoc::open(path).map_err(|e| e.to_string())?;
-    let mut pages = Pages { chars: Vec::new(), heights: Vec::new() };
+    let mut pages = Pages { chars: Vec::new(), heights: Vec::new(), blank: Vec::new() };
     for i in 0..doc.len() {
-        pages.chars.push(text_content::page_characters(&doc, i));
+        let chars = text_content::page_characters(&doc, i);
+        pages.blank.push(chars.is_empty() && !doc.has_image(i));
+        pages.chars.push(chars);
         pages.heights.push(doc.rect(i).height());
     }
     Ok(pages)
@@ -50,10 +52,23 @@ fn read_both(old: &Path, new: &Path) -> Res<(Pages, Pages)> {
     Ok((left.map_err(|_| "reading the old PDF failed")??, right?))
 }
 
+/// The page pairs of two PDFs as zero-based (old page, new page, similarity),
+/// and which pages have neither text nor a picture.
+pub struct Matching { pub pairs: Vec<(usize, usize, f64)>, pub old_blank: Vec<bool>, pub new_blank: Vec<bool> }
+
+/// Pair the pages of two PDFs.
+pub fn match_pages(old: &Path, new: &Path) -> Res<Matching> {
+    let (left, right) = read_both(old, new)?;
+    if [&left, &right].iter().any(|pages| pages.chars.iter().all(Vec::is_empty)) {
+        return Err("文件沒有可擷取的文字，請先對掃描 PDF 執行 OCR，再進行版本比對。".into());
+    }
+    Ok(Matching { pairs: pairing::align_pages(&left.chars, &right.chars), old_blank: left.blank, new_blank: right.blank })
+}
+
 /// Compare two PDFs and describe every difference.
 pub fn build_report(old: &Path, new: &Path) -> Res<Report> {
     let (left, right) = read_both(old, new)?;
-    let pairs = pairing::align_pages(&left.chars, &right.chars);
+    let pairs = pairing::align_pages(&left.chars, &right.chars).into_iter().map(|(i, j, _)| (i, j)).collect();
     report::build(&PyDoc::open(old)?, &PyDoc::open(new)?, left, right, pairs)
 }
 
