@@ -1,5 +1,5 @@
 //! The steps around the annotation migration, ported from Notebook-Flask:
-//! the mapping record's JSON (`get_blanks`, `highlight_and_bookmark_diffs`'s
+//! the mapping record's JSON (`get_pdf_blank_pages`, `highlight_and_bookmark_diffs`'s
 //! changed pages) and the note transfer (`generate_dynamic_template` followed
 //! by `migrate_all_to_pdf`).
 
@@ -11,20 +11,12 @@ use std::{error::Error, path::Path};
 
 type Res<T> = Result<T, Box<dyn Error>>;
 
-/// One-based pages with no text between the top and bottom 10%.
+/// `get_pdf_blank_pages(pdf_file)`: one-based pages with no text, annotations
+/// removed, between the top and bottom 8%.
 ///
-/// These are compared with [`get_pdf_blank_pages`] of the annotated PDF, so a
-/// page with only a picture counts here, unlike in `mapping`. Left out, such a
-/// page would pass for a blank page the user added and shift all later notes.
-pub fn get_blanks(doc: &PyDoc) -> Vec<i64> {
-    (0..doc.len()).filter(|&i| {
-        let r = doc.rect(i);
-        no_ws(&doc.text_clip(i, R::new(0.0, r.height() * 0.1, r.width(), r.height() * (1.0 - 0.1)))).is_empty()
-    }).map(|i| i as i64 + 1).collect()
-}
-
-/// `get_pdf_blank_pages(pdf_file)`: blank pages of the annotated PDF, its
-/// annotations removed, between the top and bottom 8%.
+/// The old version and the annotated PDF must go through this same rule. A page
+/// that is blank in only one of them, such as a page with only a picture or one
+/// line near the top, would make later blank pages pass for pages the user added.
 pub fn get_pdf_blank_pages(doc: &PyDoc) -> Vec<i64> {
     (0..doc.len()).filter(|&i| {
         let r = doc.rect(i);
@@ -73,7 +65,7 @@ pub fn mapping_meta(old_pdf: &Path, new_pdf: &Path, template_pdf: &Path, content
         status: "SUCCESS".into(),
         diff_pages: diff_pages(&old, &template, &zero_based),
         files_compared: FilesCompared { old_pdf: names.0, new_pdf: names.1 },
-        blank_pages: BlankPages { old_blanks: get_blanks(&old), new_blanks: get_blanks(&new) },
+        blank_pages: BlankPages { old_blanks: get_pdf_blank_pages(&old), new_blanks: get_pdf_blank_pages(&new) },
     })
 }
 
