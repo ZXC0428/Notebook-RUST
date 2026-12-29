@@ -432,13 +432,49 @@ struct PageCache {
     clipped: RefCell<HashMap<[u32; 4], String>>,
 }
 
+/// Make every cropped or shifted page start at the PDF origin, uncropped.
+fn uncrop_pages(doc: &Document) -> Result<(), mupdf::Error> {
+    let pdf = mupdf::pdf::PdfDocument::try_from(doc.clone())?;
+    let read = |page: &mupdf::pdf::PdfObject, key: &str| -> Result<Option<[f32; 4]>, mupdf::Error> {
+        let Some(b) = page.get_dict_inheritable(key)? else { return Ok(None) };
+        if !b.is_array()? || b.len()? != 4 { return Ok(None); }
+        let mut v = [0.0; 4];
+        for (i, x) in v.iter_mut().enumerate() {
+            let Some(n) = b.get_array(i as i32)? else { return Ok(None) };
+            *x = n.as_float()?;
+        }
+        Ok(Some([v[0].min(v[2]), v[1].min(v[3]), v[0].max(v[2]), v[1].max(v[3])]))
+    };
+    for i in 0..pdf.page_count()? {
+        let mut page = pdf.find_page(i)?;
+        let Some(media) = read(&page, "MediaBox")? else { continue };
+        let crop = read(&page, "CropBox")?.unwrap_or(media);
+        if (media[0] == 0.0 && media[1] == 0.0 && crop == media) || media[2] <= 0.0 || media[3] <= 0.0 { continue; }
+        for key in ["MediaBox", "CropBox"] {
+            let mut b = pdf.new_array_with_capacity(4)?;
+            for v in [0.0, 0.0, media[2], media[3]] { b.array_push(pdf.new_real(v)?)?; }
+            page.dict_put(key, b)?;
+        }
+    }
+    Ok(())
+}
+
 /// A document opened for PyMuPDF-style text queries (zero-based pages).
 pub struct PyDoc { doc: Document, pages: Vec<PageCache> }
 
 impl PyDoc {
-    pub fn open(path: &std::path::Path) -> Result<Self, Box<dyn Error>> {
+    pub fn open(path: &std::path::Path) -> Result<Self, Box<dyn Error>> { Self::open_with(path, false) }
+
+    /// Open with every page measured from the corner its notes are measured
+    /// from. A cropped page is otherwise measured from its visible corner, and
+    /// notes moved between pages cropped differently end up beside their text.
+    /// Only this open copy changes, not the file.
+    pub fn open_uncropped(path: &std::path::Path) -> Result<Self, Box<dyn Error>> { Self::open_with(path, true) }
+
+    fn open_with(path: &std::path::Path, uncrop: bool) -> Result<Self, Box<dyn Error>> {
         install_cjk_font();
         let doc = Document::open(&path.to_string_lossy().into_owned())?;
+        if uncrop { uncrop_pages(&doc)?; }
         let mut pages = Vec::new();
         for i in 0..doc.page_count()? {
             let b = doc.load_page(i)?.bounds()?;
@@ -584,6 +620,34 @@ mod tests {
         assert_eq!(a.and(&b), R::new(5.0, 5.0, 10.0, 8.0));
         assert_eq!(a.or(&b), R::new(0.0, 0.0, 20.0, 10.0));
         assert_eq!(R::new(1.0, 1.0, 1.0, 5.0).area(), 0.0);
+    }
+
+    #[test]
+    fn cropped_pages_can_be_measured_like_their_notes() {
+        use lopdf::{dictionary, Document, Object, Stream};
+        let mut doc = Document::with_version("1.5");
+        let pages = doc.new_object_id();
+        let font = doc.add_object(dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica" });
+        let content = doc.add_object(Stream::new(dictionary! {}, b"BT /F1 12 Tf 50 100 Td (Hello) Tj ET".to_vec()));
+        let page = doc.add_object(dictionary! { "Type" => "Page", "Parent" => pages, "Contents" => content,
+            "Resources" => dictionary! { "Font" => dictionary! { "F1" => font } } });
+        // The boxes are inherited, and the crop takes 20 off the left and 30 off the top.
+        let array = |v: [i64; 4]| Object::Array(v.into_iter().map(Object::Integer).collect());
+        doc.objects.insert(pages, dictionary! { "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1,
+            "MediaBox" => array([0, 0, 200, 200]), "CropBox" => array([20, 10, 190, 170]) }.into());
+        let catalog = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+        doc.trailer.set("Root", catalog);
+        let path = std::env::temp_dir().join(format!("notebook-rust-crop-{}.pdf", std::process::id()));
+        doc.save(&path).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let (seen, whole) = (PyDoc::open(&path).unwrap(), PyDoc::open_uncropped(&path).unwrap());
+        assert_eq!(whole.rect(0), R::new(0.0, 0.0, 200.0, 200.0));
+        let (a, b) = (seen.spans(0)[0].bbox, whole.spans(0)[0].bbox);
+        assert!((b.x0 - 50.0).abs() < 0.01 && (a.x0 - 30.0).abs() < 0.01, "{a:?} {b:?}");
+        assert!((b.y0 - a.y0 - 30.0).abs() < 0.01, "{a:?} {b:?}");
+        drop((seen, whole));
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]

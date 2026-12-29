@@ -133,25 +133,22 @@ fn num_array(doc: &Document, dict: &Dictionary, key: &[u8]) -> Option<Vec<f64>> 
 fn fmt4(x: f64) -> Object { Object::Real(format!("{x:.4}").parse::<f32>().unwrap_or(x as f32)) }
 fn arr4(v: &[f64]) -> Object { Object::Array(v.iter().map(|x| fmt4(*x)).collect()) }
 
-/// Visible page box (CropBox ∩ MediaBox) of a page, inherited through /Parent.
-fn page_box(doc: &Document, page: ObjectId) -> [f64; 4] {
-    let get = |key: &[u8]| -> Option<[f64; 4]> {
+/// The top of a page in the coordinates of its notes (`PyDoc::open_uncropped`):
+/// the upper edge of the MediaBox, inherited through /Parent.
+fn page_top(doc: &Document, page: ObjectId) -> f64 {
+    let media = || {
         let mut id = page;
         for _ in 0..32 {
             let d = doc.get_object(id).ok()?.as_dict().ok()?;
-            if let Some(a) = dict_get(doc, d, key).and_then(|o| o.as_array().ok()) {
+            if let Some(a) = dict_get(doc, d, b"MediaBox").and_then(|o| o.as_array().ok()) {
                 let v: Vec<f64> = a.iter().filter_map(|x| num(doc, x)).collect();
-                if v.len() == 4 { return Some([v[0].min(v[2]), v[1].min(v[3]), v[0].max(v[2]), v[1].max(v[3])]); }
+                if v.len() == 4 { return Some(v[1].max(v[3])); }
             }
             id = d.get(b"Parent").ok()?.as_reference().ok()?;
         }
         None
     };
-    let media = get(b"MediaBox").unwrap_or([0.0, 0.0, 612.0, 792.0]);
-    match get(b"CropBox") {
-        Some(c) => [c[0].max(media[0]), c[1].max(media[1]), c[2].min(media[2]), c[3].min(media[3])],
-        None => media,
-    }
+    media().unwrap_or(792.0)
 }
 
 /// The annotation objects of a page, in `/Annots` order (direct dictionaries
@@ -172,7 +169,7 @@ fn page_annots(doc: &mut Document, page: ObjectId) -> Vec<ObjectId> {
 
 /// `[annot.rect for annot in page.annots() if annot.type[1] == 'FreeText']`.
 fn freetext_rects(doc: &Document, page: ObjectId) -> Vec<R> {
-    let b = page_box(doc, page);
+    let top = page_top(doc, page) as f32;
     let Some(annots) = doc.get_object(page).ok().and_then(|o| o.as_dict().ok()).and_then(|d| dict_get(doc, d, b"Annots")).and_then(|o| o.as_array().ok()) else { return Vec::new() };
     let mut out = Vec::new();
     for item in annots {
@@ -181,8 +178,7 @@ fn freetext_rects(doc: &Document, page: ObjectId) -> Vec<R> {
         let Some(r) = num_array(doc, d, b"Rect").filter(|r| r.len() == 4) else { continue };
         let (x0, x1) = (r[0].min(r[2]) as f32, r[0].max(r[2]) as f32);
         let (y0, y1) = (r[1].min(r[3]) as f32, r[1].max(r[3]) as f32);
-        let (bx, by) = (b[0] as f32, b[3] as f32);
-        out.push(R::new((x0 - bx) as f64, (by - y1) as f64, (x1 - bx) as f64, (by - y0) as f64));
+        out.push(R::new(x0 as f64, (top - y1) as f64, x1 as f64, (top - y0) as f64));
     }
     out
 }
@@ -1140,8 +1136,8 @@ fn place_unmatched(m: &Migrator, odoc: &mut Document, old_pages: &[ObjectId], ma
 pub fn migrate_all_to_pdf(old_pdf: &Path, new_pdf: &Path, csv_mapping: &Path, output_pdf: &Path, diff_pages: &[i64]) -> Res<Summary> {
     let mut odoc = Document::load(old_pdf)?;
     let mut ndoc = Document::load(new_pdf)?;
-    let old_text = PyDoc::open(old_pdf)?;
-    let new_text = PyDoc::open(new_pdf)?;
+    let old_text = PyDoc::open_uncropped(old_pdf)?;
+    let new_text = PyDoc::open_uncropped(new_pdf)?;
     let mapping = read_mapping(csv_mapping)?;
     let mut reverse: HashMap<i64, i64> = HashMap::new();
     for &(o, n) in &mapping { reverse.insert(n, o); }
