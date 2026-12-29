@@ -3,7 +3,7 @@ use serde::Deserialize;
 use pdfium_render::prelude::Pdfium;
 use std::{path::PathBuf,sync::Mutex};
 use uuid::Uuid;
-use crate::{auth,database,mapping_diff,task_queue,web_mapping,AppState};
+use crate::{auth,database,failure,mapping_diff,task_queue,web_mapping,AppState};
 
 #[derive(Deserialize)]
 pub struct NewMapping { old_id:String, new_id:String }
@@ -50,6 +50,7 @@ async fn compare(id:&str,payload:&serde_json::Value,directory:PathBuf)->Result<b
     let old=root.join(format!("{old_id}.pdf"));let new=root.join(format!("{new_id}.pdf"));
     let task_id=id.to_owned();let task_dir=directory;let started=std::time::Instant::now();
     tokio::task::spawn_blocking(move||->Result<(),String>{
+        failure::check_pdf("舊版",&old)?;failure::check_pdf("新版",&new)?;
         std::fs::create_dir_all(&task_dir).map_err(|e|e.to_string())?;
         let report=web_mapping::run_mapping(old.clone(),new.clone())?;
         web_mapping::write_report_csv(&task_dir.join(format!("{task_id}.csv")),&report)?;

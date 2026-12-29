@@ -184,6 +184,16 @@ function buildModal(row) {
         metaCol('比對狀態', statusHolder)
     );
     body.append(files, meta);
+    if (row.error) {
+        const reason = el('div', 'alert alert-danger mt-4 mb-0');
+        reason.append(el('div', 'fw-bold mb-1', '失敗原因'), el('div', '', row.error));
+        if (row.error_detail) {
+            const detail = el('div', 'small text-break mt-2 pt-2 border-top border-danger-subtle', `錯誤訊息：${row.error_detail}`);
+            detail.style.cssText = 'white-space: pre-wrap; max-height: 10rem; overflow-y: auto;';
+            reason.append(detail);
+        }
+        body.append(reason);
+    }
 
     const footer = el('div', 'modal-footer bg-light border-0 gap-2');
     if (ok) {

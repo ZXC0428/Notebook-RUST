@@ -149,7 +149,8 @@ fn style_of(_line: &TextLine, ch: &mupdf::text_page::TextChar, first_y: Option<f
     if font.is_serif() { flags += 4; }
     if font.is_monospaced() { flags += 8; }
     if font.is_bold() { flags += 16; }
-    let name = font_name(font.name());
+    let full_name = font.name();
+    let name = font_name(&full_name);
     let rc = names.entry(name.to_owned()).or_insert_with(|| std::rc::Rc::from(name)).clone();
     (rc, flags)
 }
@@ -583,5 +584,27 @@ mod tests {
         assert_eq!(a.and(&b), R::new(5.0, 5.0, 10.0, 8.0));
         assert_eq!(a.or(&b), R::new(0.0, 0.0, 20.0, 10.0));
         assert_eq!(R::new(1.0, 1.0, 1.0, 5.0).area(), 0.0);
+    }
+
+    #[test]
+    fn font_names_in_other_encodings_can_be_read() {
+        use lopdf::{dictionary, Document, Object, Stream};
+        let mut doc = Document::with_version("1.5");
+        let pages = doc.new_object_id();
+        // "ABCDEF+" and a Chinese font name stored as Big5, as in a real yearbook.
+        let name = Object::Name(b"ABCDEF+\xb7s\xb2\xd3\xa9\xfa\xc5\xe9".to_vec());
+        let font = doc.add_object(dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => name });
+        let content = doc.add_object(Stream::new(dictionary! {}, b"BT /F1 12 Tf 50 100 Td (Hello) Tj ET".to_vec()));
+        let page = doc.add_object(dictionary! { "Type" => "Page", "Parent" => pages, "Contents" => content,
+            "MediaBox" => vec![0.into(), 0.into(), 200.into(), 200.into()],
+            "Resources" => dictionary! { "Font" => dictionary! { "F1" => font } } });
+        doc.objects.insert(pages, dictionary! { "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1 }.into());
+        let catalog = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+        doc.trailer.set("Root", catalog);
+        let path = std::env::temp_dir().join(format!("notebook-rust-font-{}.pdf", std::process::id()));
+        doc.save(&path).unwrap();
+        let font = PyDoc::open(&path).unwrap().raw_lines(0)[0].chars[0].font.clone();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(&*font, "\u{b7}s\u{b2}\u{d3}\u{a9}\u{fa}\u{c5}\u{e9}");
     }
 }

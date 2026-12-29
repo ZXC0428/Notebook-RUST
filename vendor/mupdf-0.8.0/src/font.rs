@@ -50,6 +50,13 @@ impl FromStr for CjkFontOrdering {
     }
 }
 
+fn decode_name(name: &CStr) -> std::borrow::Cow<'_, str> {
+    match name.to_str() {
+        Ok(name) => name.into(),
+        Err(_) => name.to_bytes().iter().map(|&b| b as char).collect::<String>().into(),
+    }
+}
+
 #[derive(Debug)]
 pub struct Font {
     pub(crate) inner: *mut fz_font,
@@ -102,10 +109,11 @@ impl Font {
             .map(|inner| Self { inner })
     }
 
-    pub fn name(&self) -> &str {
+    /// Notebook-RUST change: a PDF may store the name in another encoding, such as Big5.
+    /// Those bytes become one character each, like in PyMuPDF, instead of a panic.
+    pub fn name(&self) -> std::borrow::Cow<'_, str> {
         let f_name = unsafe { fz_font_name(context(), self.inner) };
-        let c_name = unsafe { CStr::from_ptr(f_name) };
-        c_name.to_str().unwrap()
+        decode_name(unsafe { CStr::from_ptr(f_name) })
     }
 
     pub fn is_bold(&self) -> bool {

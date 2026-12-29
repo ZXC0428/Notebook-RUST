@@ -12,6 +12,7 @@ use tokio::net::TcpListener;
 mod auth;
 mod audit;
 mod backup;
+mod failure;
 mod setup;
 mod database;
 mod web_mapping;
